@@ -48,10 +48,15 @@ interface SubagentDefinition {
     extraTools?: Array<ToolDefinition<any, any, any>>;
     onToolResult?: (event: ToolResultEvent) => void;
     onToolStart?: (toolName: string) => void;
+    onWarning?: (message: string) => void;
 }
 
 const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
 const VERIFIER_DENY_TOOLS = ["write", "edit", "powershell", "coo_start_task", "coo_followup_task"];
+
+function errorText(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
 
 async function promptWithAbort(session: AgentSession, text: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw new Error("Task aborted.");
@@ -71,27 +76,37 @@ async function promptWithAbort(session: AgentSession, text: string, signal?: Abo
 interface SessionErrorState {
     clear(): void;
     get(): string | undefined;
+    sawAssistantTurn(): boolean;
 }
 
 /**
- * Record the last assistant turn's provider error. Pi resolves prompt() after
- * an error, so callers check this state after each prompt.
+ * Record the last assistant turn's outcome. Pi resolves prompt() after an
+ * error, so callers check this state after each prompt.
  */
 function trackSessionErrors(session: AgentSession): SessionErrorState {
     let lastError: string | undefined;
+    let sawTurn = false;
     session.subscribe((event) => {
         if (event.type !== "turn_end" || event.message.role !== "assistant") return;
-        lastError =
-            event.message.stopReason === "error"
-                ? (event.message.errorMessage ?? "The model provider returned an error.")
-                : undefined;
+        sawTurn = true;
+        if (event.message.stopReason === "error") {
+            lastError = event.message.errorMessage ?? "The model provider returned an error.";
+        } else if (event.message.stopReason === "aborted") {
+            lastError = "The model provider aborted the turn.";
+        } else {
+            lastError = undefined;
+        }
     });
     return {
         clear() {
             lastError = undefined;
+            sawTurn = false;
         },
         get() {
             return lastError;
+        },
+        sawAssistantTurn() {
+            return sawTurn;
         },
     };
 }
@@ -144,12 +159,15 @@ async function createSubagentSession(
         });
     }
     session.subscribe((event) => {
+        let warning: string | undefined;
         if (event.type === "compaction_start" && event.reason === "overflow") {
-            config.onWarning(
-                `${definition.label} context overflow compaction started; context, possibly including the current input, may be summarized.`,
-            );
+            warning = `${definition.label} context overflow compaction started; context, possibly including the current input, may be summarized.`;
         } else if (event.type === "compaction_end" && event.errorMessage) {
-            config.onWarning(`${definition.label} context compaction failed: ${event.errorMessage}`);
+            warning = `${definition.label} context compaction failed: ${event.errorMessage}`;
+        }
+        if (warning) {
+            config.onWarning(warning);
+            definition.onWarning?.(warning);
         }
     });
 
@@ -203,6 +221,7 @@ async function createPiWorker(
             if (action) actionState.current.push(action);
         },
         onToolStart: agentOptions.onToolStart,
+        onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();
     const required = ["read", "write", "edit", "bash", "grep", "find", "ls"];
@@ -219,13 +238,36 @@ async function createPiWorker(
         async prompt(text, signal) {
             actionState.current = [];
             sessionErrors.clear();
-            await promptWithAbort(session, text, signal);
-            const failure = sessionErrors.get();
-            if (failure) throw new Error(`Worker run failed: ${failure}`);
-            return {
-                text: session.getLastAssistantText() ?? "",
-                actions: [...actionState.current],
-            };
+            try {
+                await promptWithAbort(session, text, signal);
+                if (signal?.aborted) throw new Error("Task aborted.");
+                const failure = sessionErrors.get();
+                if (failure) {
+                    return {
+                        text: session.getLastAssistantText() ?? "",
+                        actions: [...actionState.current],
+                        error: failure,
+                    };
+                }
+                if (!sessionErrors.sawAssistantTurn()) {
+                    return {
+                        text: session.getLastAssistantText() ?? "",
+                        actions: [...actionState.current],
+                        error: "Worker run completed without an assistant turn.",
+                    };
+                }
+                return {
+                    text: session.getLastAssistantText() ?? "",
+                    actions: [...actionState.current],
+                };
+            } catch (error) {
+                if (signal?.aborted) throw error;
+                return {
+                    text: session.getLastAssistantText() ?? "",
+                    actions: [...actionState.current],
+                    error: errorText(error),
+                };
+            }
         },
         dispose() {
             if (disposed) return;
@@ -235,19 +277,15 @@ async function createPiWorker(
     };
 }
 
-const severitySchema = Type.Unsafe<"blocker" | "advisory">({
-    type: "string",
-    enum: ["blocker", "advisory"],
-});
-
 const verdictSchema = Type.Object({
-    summary: Type.String({ description: "Concise overall assessment." }),
-    issues: Type.Array(
-        Type.Object({
-            severity: severitySchema,
-            file: Type.String(),
-            issue: Type.String(),
-            suggestedFix: Type.String(),
+    summary: Type.Optional(
+        Type.String({
+            description: "Final summary for the Lead when no changes are requested. Do not combine with changeRequest.",
+        }),
+    ),
+    changeRequest: Type.Optional(
+        Type.String({
+            description: "Text instructions for the Worker when changes are requested. Do not combine with summary.",
         }),
     ),
 });
@@ -257,13 +295,12 @@ type VerdictParams = Static<typeof verdictSchema>;
 function fallbackVerifierReport(): VerifierReport {
     return {
         summary: "The Verifier finished without calling submit_verdict.",
-        issues: [],
         protocolError: "The Verifier did not submit a structured verdict after one recovery prompt.",
     };
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    "You ended the verification turn without calling submit_verdict. Call submit_verdict now with your final structured report. Do not do more review unless a required check is still running.";
+    "You ended the verification turn without calling submit_verdict. Call submit_verdict now with either a summary (no changes) or a changeRequest (changes needed). Do not do more review unless a required check is still running.";
 
 async function createPiVerifier(
     config: PiHostConfig,
@@ -275,15 +312,23 @@ async function createPiVerifier(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
         name: "submit_verdict",
         label: "Submit Verification Report",
-        description: "Call once after code review to submit the structured blocker/advisory report.",
+        description: "Call once after code review with exactly one of summary or changeRequest.",
+        executionMode: "sequential",
         parameters: verdictSchema,
         async execute(_toolCallId, params: VerdictParams) {
-            if (captured) {
-                throw new Error("A verdict was already submitted. Do not call submit_verdict again.");
+            // A later call replaces an earlier batched/premature verdict; only
+            // the final report from this verification pass is returned.
+            const summary = params.summary?.trim();
+            const changeRequest = params.changeRequest?.trim();
+            if (!summary && !changeRequest) {
+                throw new Error("submit_verdict requires summary or changeRequest.");
+            }
+            if (summary && changeRequest) {
+                throw new Error("submit_verdict accepts summary or changeRequest, not both.");
             }
             captured = {
-                summary: params.summary,
-                issues: params.issues,
+                summary: summary || undefined,
+                changeRequest: changeRequest || undefined,
             };
             return {
                 content: [{ type: "text", text: "Verification report recorded." }],
@@ -301,6 +346,7 @@ async function createPiVerifier(
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
         onToolStart: agentOptions.onToolStart,
+        onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();
     const required = ["read", "bash", "grep", "find", "ls", "submit_verdict"];
@@ -318,13 +364,21 @@ async function createPiVerifier(
             captured = undefined;
             sessionErrors.clear();
             await promptWithAbort(session, promptText, signal);
+            if (signal?.aborted) throw new Error("Task aborted.");
             const firstFailure = sessionErrors.get();
             if (firstFailure) throw new Error(`Verifier run failed: ${firstFailure}`);
+            if (!sessionErrors.sawAssistantTurn()) {
+                throw new Error("Verifier run completed without an assistant turn.");
+            }
             if (!captured) {
                 sessionErrors.clear();
                 await promptWithAbort(session, VERDICT_RECOVERY_PROMPT, signal);
+                if (signal?.aborted) throw new Error("Task aborted.");
                 const recoveryFailure = sessionErrors.get();
                 if (recoveryFailure) throw new Error(`Verifier run failed: ${recoveryFailure}`);
+                if (!sessionErrors.sawAssistantTurn()) {
+                    throw new Error("Verifier recovery completed without an assistant turn.");
+                }
             }
             return captured ?? fallbackVerifierReport();
         },

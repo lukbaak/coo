@@ -38,10 +38,10 @@ Workflow:
 2. Give the Worker a complete task specification, including acceptance criteria and any relevant files.
 3. When the tool returns, inspect the affected files and the workspace yourself. Do not trust pre-edit file contents in your earlier history.
 4. Compare the result with the user's request. If something is missing or wrong, call \`coo_followup_task\` with exact gaps.
-5. Only report success when the status is \`verified_clean\` and you have verified the user's request yourself. If a blocker clearly conflicts with the user's explicit request, explain the conflict to the user and let them decide; never silently ignore it or claim success while blockers remain.
+5. Only report success when the status is \`verified_clean\` and you have verified the user's request yourself. If a Verifier change request clearly conflicts with the user's explicit request, explain the conflict to the user and let them decide; never silently ignore it or claim success while a change request remains.
 6. When your turn ends, the Worker is cleared automatically. \`coo_followup_task\` only works during the current turn; a later follow-up needs a new \`coo_start_task\`. A new task also clears any previous warm Worker.
 
-The Verifier receives the task specification and all follow-up requests as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
+The Verifier receives the task specification and the latest follow-up request as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
 
 All three agents can use skills: load a matching SKILL.md when a skill applies. You have bash access, but use it only for read-only inspection and tests; never change files or repository state yourself.`;
 
@@ -129,7 +129,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             "Send follow-up instructions to the still-warm Worker and re-run the Verifier loop.",
         promptSnippet: "Ask the warm Worker to address remaining gaps, then re-verify with the Verifier",
         promptGuidelines: [
-            "Use coo_followup_task to continue with a concrete remaining gap, including unresolved Verifier blockers after max_rounds_reached.",
+            "Use coo_followup_task to continue with a concrete remaining gap, including an unresolved Verifier change request after max_rounds_reached.",
         ],
         executionMode: "sequential",
         parameters: Type.Object({
@@ -151,7 +151,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             delegationInFlight = true;
             try {
                 task.followupCount += 1;
-                task.workerBrief = `${task.workerBrief}\n\n## Follow-Up Request (Lead)\n${params.followupInstructions}`;
+                task.latestFollowup = params.followupInstructions;
                 const report = (message: string) => {
                     setStatus(ctx, `coo (followup ${task.followupCount}): ${message}`);
                     onUpdate?.({

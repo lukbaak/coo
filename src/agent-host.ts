@@ -10,11 +10,15 @@ import type { WorkerAction } from "./action-journal.ts";
 
 export interface HostAgentOptions {
     onToolStart?: (toolName: string) => void;
+    /** Receives context/verification warnings for this agent. */
+    onWarning?: (message: string) => void;
 }
 
 export interface WorkerTurnResult {
     text: string;
     actions: WorkerAction[];
+    /** Set when the Worker run failed; actions contains what was recorded. */
+    error?: string;
 }
 
 export interface WorkerAgent {
@@ -22,16 +26,11 @@ export interface WorkerAgent {
     dispose(): void;
 }
 
-export interface VerifierIssue {
-    severity: "blocker" | "advisory";
-    file: string;
-    issue: string;
-    suggestedFix: string;
-}
-
 export interface VerifierReport {
-    summary: string;
-    issues: VerifierIssue[];
+    /** Final summary for the Lead when no changes are requested. */
+    summary?: string;
+    /** Text instructions for the Worker when changes are requested. */
+    changeRequest?: string;
     /**
      * Set when the Verifier failed its output protocol. The orchestrator treats
      * this as a delegation failure, not as a code defect.

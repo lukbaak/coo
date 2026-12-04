@@ -3,7 +3,7 @@ import type { CycleOutcome } from "./orchestrator.ts";
 import { formatOutcomeForLead } from "./report.ts";
 
 describe("formatOutcomeForLead", () => {
-    it("includes the full action list and Verifier output", () => {
+    it("includes the full action list and Verifier summary", () => {
         const actions = [
             { kind: "write" as const, path: "src/a.ts" },
             ...Array.from({ length: 100 }, (_, index) => ({
@@ -12,16 +12,15 @@ describe("formatOutcomeForLead", () => {
                 exitCode: 0,
             })),
         ];
-        const verifierOutput = `verifier-${"v".repeat(10_000)}`;
+        const verifierSummary = `verifier-${"v".repeat(10_000)}`;
         const outcome: CycleOutcome = {
             status: "verified_clean",
             rounds: 1,
             freshPasses: 0,
             actions,
-            workerOutput: "",
-            verifierOutput,
-            blockers: [],
-            advisories: [],
+            workerOutput: "worker summary",
+            verifierSummary,
+            warnings: [],
         };
 
         const text = formatOutcomeForLead(outcome);
@@ -29,8 +28,72 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("write `src/a.ts`");
         expect(text).toContain("command-0 ");
         expect(text).toContain("command-99 ");
-        expect(text).toContain(verifierOutput);
+        expect(text).toContain(verifierSummary);
         expect(text).not.toContain("omitted");
         expect(text).not.toContain("Lead follow-ups used");
+        expect(text).not.toContain("## Worker Output");
+    });
+
+    it("reports verification errors, warnings, and the Worker summary", () => {
+        const outcome: CycleOutcome = {
+            status: "verification_error",
+            rounds: 1,
+            freshPasses: 0,
+            actions: [{ kind: "write", path: "src/a.ts" }],
+            workerOutput: "worker summary",
+            verifierSummary: "",
+            warnings: ["Verifier context overflow compaction started."],
+            error: "Verifier run failed: provider unavailable.",
+        };
+
+        const text = formatOutcomeForLead(outcome);
+
+        expect(text).toContain("Status: verification_error");
+        expect(text).toContain("## Verification Error");
+        expect(text).toContain("Verifier run failed: provider unavailable.");
+        expect(text).toContain("## Warnings");
+        expect(text).toContain("Verifier context overflow compaction started.");
+        expect(text).toContain("## Worker Output");
+        expect(text).toContain("worker summary");
+    });
+
+    it("labels Worker failures and includes their actions and summary", () => {
+        const outcome: CycleOutcome = {
+            status: "worker_error",
+            rounds: 1,
+            freshPasses: 0,
+            actions: [{ kind: "write", path: "src/a.ts" }],
+            workerOutput: "partial summary",
+            verifierSummary: "",
+            warnings: [],
+            error: "provider unavailable",
+        };
+
+        const text = formatOutcomeForLead(outcome);
+
+        expect(text).toContain("Status: worker_error");
+        expect(text).toContain("## Worker Error");
+        expect(text).toContain("provider unavailable");
+        expect(text).toContain("## Worker Output");
+        expect(text).toContain("partial summary");
+    });
+
+    it("reports a pending Verifier change request", () => {
+        const outcome: CycleOutcome = {
+            status: "no_changes",
+            rounds: 2,
+            freshPasses: 0,
+            actions: [{ kind: "bash", command: "pnpm test", exitCode: 0 }],
+            workerOutput: "The requested change is unnecessary.",
+            verifierSummary: "",
+            changeRequest: "Please add the missing boundary check.",
+            warnings: [],
+        };
+
+        const text = formatOutcomeForLead(outcome);
+
+        expect(text).toContain("## Pending Change Request");
+        expect(text).toContain("Please add the missing boundary check.");
+        expect(text).toContain("## Worker Output");
     });
 });
