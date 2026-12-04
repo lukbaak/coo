@@ -15,11 +15,11 @@ import type {
     HostAgentOptions,
     VerifierAgent,
     VerifierIssue,
+    VerifierReport,
     WorkerAgent,
 } from "./agent-host.ts";
 
 const DEFAULT_MAX_ROUNDS = 20;
-export const MAX_FOLLOWUPS = 2;
 
 export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached";
 
@@ -29,6 +29,7 @@ export interface ActiveTaskSession {
     /** Cumulative write/edit/bash actions performed by the Worker. */
     journal: WorkerAction[];
     worker: WorkerAgent;
+    /** Follow-up calls in this warm task, for status display only. */
     followupCount: number;
     /** Host verifier factory, captured for this task. */
     createVerifier: VerifierFactory;
@@ -63,14 +64,6 @@ function throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw new Error("Task aborted.");
 }
 
-function clipMiddle(text: string, maxChars: number): string {
-    if (text.length <= maxChars) return text;
-    const marker = "\n\n...[middle truncated]...\n\n";
-    const headLength = Math.min(4_000, Math.floor(maxChars / 2));
-    const tailLength = Math.max(0, maxChars - headLength - marker.length);
-    return `${text.slice(0, headLength)}${marker}${tailLength > 0 ? text.slice(-tailLength) : ""}`;
-}
-
 function formatVerifierPrompt(
     kind: "initial" | "followup" | "fresh",
     actions: WorkerAction[],
@@ -99,7 +92,7 @@ The Worker acted again after your previous review. Verify the new actions and th
     }
     parts.push(
         "## Latest Worker Output (self-report)",
-        clipMiddle(workerOutput.trim() || "(no output)", 6_000),
+        workerOutput.trim() || "(no output)",
         "",
         kind === "followup" ? "## New Worker Actions" : "## Worker Actions",
         formatActionJournal(dedupeActions(actions)),
@@ -115,6 +108,17 @@ function blockerPrompt(blockers: VerifierIssue[]): string {
         "Fix only these issues, keep unrelated changes intact, then stop:",
         JSON.stringify(blockers, null, 2),
     ].join("\n");
+}
+
+/**
+ * Return the report's blocker issues, or fail the delegation when the
+ * Verifier did not produce a valid report.
+ */
+function blockersFromReport(report: VerifierReport, label: string): VerifierIssue[] {
+    if (report.protocolError) {
+        throw new Error(`${label} protocol failure: ${report.protocolError}`);
+    }
+    return report.issues.filter((issue) => issue.severity === "blocker");
 }
 
 function makeOutcome(
@@ -217,21 +221,10 @@ export async function runInnerWorkerVerifierLoop(
             throwIfAborted(signal);
 
             verifierOutput = report.summary;
-            lastBlockers = report.issues.filter((issue) => issue.severity === "blocker");
             lastAdvisories = report.issues.filter((issue) => issue.severity === "advisory");
+            lastBlockers = blockersFromReport(report, "Verifier");
 
-            if (!report.clean && lastBlockers.length === 0) {
-                lastBlockers = [
-                    {
-                        severity: "blocker",
-                        file: "(verifier)",
-                        issue: "The Verifier reported a failed verdict without a blocker issue.",
-                        suggestedFix: "Re-verify the current workspace and report the concrete defect.",
-                    },
-                ];
-            }
-
-            if (!report.clean || lastBlockers.length > 0) {
+            if (lastBlockers.length > 0) {
                 verifierRequestedChanges = true;
                 nextWorkerPrompt = blockerPrompt(lastBlockers);
                 continue;
@@ -255,19 +248,10 @@ export async function runInnerWorkerVerifierLoop(
                 throwIfAborted(signal);
 
                 verifierOutput = freshReport.summary;
-                const freshBlockers = freshReport.issues.filter((issue) => issue.severity === "blocker");
+                const freshBlockers = blockersFromReport(freshReport, "Fresh Verifier");
                 lastAdvisories = freshReport.issues.filter((issue) => issue.severity === "advisory");
 
-                if (!freshReport.clean && freshBlockers.length === 0) {
-                    freshBlockers.push({
-                        severity: "blocker",
-                        file: "(verifier)",
-                        issue: "The fresh Verifier pass reported a failed verdict without a blocker issue.",
-                        suggestedFix: "Re-verify the current workspace and report the concrete defect.",
-                    });
-                }
-
-                if (!freshReport.clean || freshBlockers.length > 0) {
+                if (freshBlockers.length > 0) {
                     verifierRequestedChanges = true;
                     lastBlockers = freshBlockers;
                     nextWorkerPrompt = blockerPrompt(freshBlockers);

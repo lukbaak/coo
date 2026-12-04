@@ -3,12 +3,7 @@
  */
 
 import { formatActionJournal } from "./action-journal.ts";
-import { MAX_FOLLOWUPS, type CycleOutcome } from "./orchestrator.ts";
-
-function clip(text: string, maxChars: number): string {
-    if (text.length <= maxChars) return text;
-    return `${text.slice(0, maxChars)}\n...[truncated]...`;
-}
+import type { CycleOutcome } from "./orchestrator.ts";
 
 function formatIssues(title: string, issues: CycleOutcome["blockers"]): string {
     if (issues.length === 0) return "";
@@ -18,7 +13,7 @@ function formatIssues(title: string, issues: CycleOutcome["blockers"]): string {
                 `- [${issue.severity}] \`${issue.file}\`: ${issue.issue}\n  Suggested fix: ${issue.suggestedFix}`,
         )
         .join("\n");
-    return `\n## ${title}\n${clip(body, 4_000)}`;
+    return `\n## ${title}\n${body}`;
 }
 
 function nextStepFor(outcome: CycleOutcome): string {
@@ -28,7 +23,7 @@ function nextStepFor(outcome: CycleOutcome): string {
         case "no_changes":
             return "The latest round recorded no write/edit/bash actions. If blockers are listed, treat them as unresolved. Decide whether the task was already satisfied; if not, call `coo_followup_task` with a more explicit instruction.";
         case "max_rounds_reached":
-            return "The inner round cap was reached before the latest Verifier blockers could be sent back to the Worker. The Verifier output and blockers above are unresolved. If follow-up budget remains, call `coo_followup_task` to continue with them; otherwise report the unresolved issues to the user.";
+            return "The inner round cap was reached before the latest Verifier blockers could be sent back to the Worker. The Verifier output and blockers above are unresolved. Call `coo_followup_task` to continue with them, or report the unresolved issues to the user.";
     }
 }
 
@@ -45,7 +40,7 @@ export function toToolDetails(outcome: CycleOutcome) {
     };
 }
 
-export function formatOutcomeForLead(outcome: CycleOutcome, followupsUsed: number): string {
+export function formatOutcomeForLead(outcome: CycleOutcome): string {
     const blockers = formatIssues("Unresolved Blockers", outcome.blockers);
     const advisories = formatIssues("Non-Blocking Advisories", outcome.advisories);
     const findings =
@@ -55,11 +50,11 @@ export function formatOutcomeForLead(outcome: CycleOutcome, followupsUsed: numbe
               ? "\n## Verifier Findings\nNo blockers or advisories."
               : "";
     const verifierOutput = outcome.verifierOutput.trim()
-        ? `\n## Verifier Output\n${clip(outcome.verifierOutput, 4_000)}`
+        ? `\n## Verifier Output\n${outcome.verifierOutput}`
         : "";
     const workerOutput =
         outcome.status === "no_changes" && outcome.workerOutput.trim()
-            ? `\n## Worker Output\n${clip(outcome.workerOutput, 6_000)}`
+            ? `\n## Worker Output\n${outcome.workerOutput}`
             : "";
 
     return [
@@ -67,10 +62,9 @@ export function formatOutcomeForLead(outcome: CycleOutcome, followupsUsed: numbe
         `Status: ${outcome.status}`,
         `Inner rounds: ${outcome.rounds}`,
         `Clean-slate Verifier passes: ${outcome.freshPasses}`,
-        `Lead follow-ups used: ${followupsUsed}/${MAX_FOLLOWUPS}`,
         "",
         "## Worker Actions",
-        formatActionJournal(outcome.actions, Number.POSITIVE_INFINITY),
+        formatActionJournal(outcome.actions),
         workerOutput,
         verifierOutput,
         findings,

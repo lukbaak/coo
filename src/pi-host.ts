@@ -38,9 +38,11 @@ export interface PiHostConfig {
     modelRuntime: ModelRuntime;
     /** Mirrors the Lead session's project trust so project settings and skills load. */
     projectTrusted: boolean;
+    onWarning: (message: string) => void;
 }
 
 interface SubagentDefinition {
+    label: "Worker" | "Verifier";
     systemPrompt: string;
     excludeTools?: string[];
     extraTools?: Array<ToolDefinition<any, any, any>>;
@@ -48,8 +50,8 @@ interface SubagentDefinition {
     onToolStart?: (toolName: string) => void;
 }
 
-const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict"];
-const VERIFIER_DENY_TOOLS = ["write", "edit", "coo_start_task", "coo_followup_task"];
+const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
+const VERIFIER_DENY_TOOLS = ["write", "edit", "powershell", "coo_start_task", "coo_followup_task"];
 
 async function promptWithAbort(session: AgentSession, text: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw new Error("Task aborted.");
@@ -66,12 +68,40 @@ async function promptWithAbort(session: AgentSession, text: string, signal?: Abo
     }
 }
 
+interface SessionErrorState {
+    clear(): void;
+    get(): string | undefined;
+}
+
+/**
+ * Record the last assistant turn's provider error. Pi resolves prompt() after
+ * an error, so callers check this state after each prompt.
+ */
+function trackSessionErrors(session: AgentSession): SessionErrorState {
+    let lastError: string | undefined;
+    session.subscribe((event) => {
+        if (event.type !== "turn_end" || event.message.role !== "assistant") return;
+        lastError =
+            event.message.stopReason === "error"
+                ? (event.message.errorMessage ?? "The model provider returned an error.")
+                : undefined;
+    });
+    return {
+        clear() {
+            lastError = undefined;
+        },
+        get() {
+            return lastError;
+        },
+    };
+}
+
 async function createSubagentSession(
     config: PiHostConfig,
     definition: SubagentDefinition,
 ): Promise<AgentSession> {
     // Load disk settings so custom skill paths and compaction settings apply.
-    // Only the compaction toggle is overridden; skills and context files stay on.
+    // Compaction is enabled; overflow compaction is surfaced as a warning.
     const settingsManager = SettingsManager.create(config.cwd, getAgentDir(), {
         projectTrusted: config.projectTrusted,
     });
@@ -113,6 +143,15 @@ async function createSubagentSession(
             if (event.type === "tool_execution_start") onToolStart(event.toolName);
         });
     }
+    session.subscribe((event) => {
+        if (event.type === "compaction_start" && event.reason === "overflow") {
+            config.onWarning(
+                `${definition.label} context overflow compaction started; context, possibly including the current input, may be summarized.`,
+            );
+        } else if (event.type === "compaction_end" && event.errorMessage) {
+            config.onWarning(`${definition.label} context compaction failed: ${event.errorMessage}`);
+        }
+    });
 
     try {
         await session.bindExtensions({});
@@ -124,18 +163,14 @@ async function createSubagentSession(
     return session;
 }
 
-function resultText(event: ToolResultEvent): string {
-    return event.content
-        .filter((block): block is { type: "text"; text: string } => block.type === "text")
-        .map((block) => block.text)
-        .join("\n");
-}
-
 function extractBashExitCode(event: ToolResultEvent): number | null {
     if (!event.isError) return 0;
-    const matches = [...resultText(event).matchAll(/Command exited with code (\d+)/g)];
-    const last = matches.at(-1);
-    return last?.[1] ? Number(last[1]) : null;
+    const structured = event.structuredContent;
+    if (structured && typeof structured === "object" && !Array.isArray(structured)) {
+        const code = (structured as Record<string, unknown>).exit_code;
+        if (typeof code === "number" && Number.isInteger(code)) return code;
+    }
+    return null;
 }
 
 export function actionFromToolResult(event: ToolResultEvent): WorkerAction | undefined {
@@ -160,6 +195,7 @@ async function createPiWorker(
     const actionState: { current: WorkerAction[] } = { current: [] };
 
     const session = await createSubagentSession(config, {
+        label: "Worker",
         systemPrompt: WORKER_SYSTEM_PROMPT,
         excludeTools: WORKER_DENY_TOOLS,
         onToolResult: (event) => {
@@ -177,11 +213,15 @@ async function createPiWorker(
         session.dispose();
         throw new Error("Worker session did not activate the expected implementation tool set.");
     }
+    const sessionErrors = trackSessionErrors(session);
 
     return {
         async prompt(text, signal) {
             actionState.current = [];
+            sessionErrors.clear();
             await promptWithAbort(session, text, signal);
+            const failure = sessionErrors.get();
+            if (failure) throw new Error(`Worker run failed: ${failure}`);
             return {
                 text: session.getLastAssistantText() ?? "",
                 actions: [...actionState.current],
@@ -201,9 +241,6 @@ const severitySchema = Type.Unsafe<"blocker" | "advisory">({
 });
 
 const verdictSchema = Type.Object({
-    clean: Type.Boolean({
-        description: "true only when zero blocker issues remain.",
-    }),
     summary: Type.String({ description: "Concise overall assessment." }),
     issues: Type.Array(
         Type.Object({
@@ -217,23 +254,16 @@ const verdictSchema = Type.Object({
 
 type VerdictParams = Static<typeof verdictSchema>;
 
-function fallbackVerifierReport(lastText: string | undefined): VerifierReport {
-    const detail = lastText?.trim().slice(0, 600);
+function fallbackVerifierReport(): VerifierReport {
     return {
-        clean: false,
-        summary: detail
-            ? `The Verifier finished without calling submit_verdict. Last text: ${detail}`
-            : "The Verifier finished without calling submit_verdict.",
-        issues: [
-            {
-                severity: "blocker",
-                file: "(verifier)",
-                issue: "The verifier did not submit a structured verdict.",
-                suggestedFix: "Re-run verification and require a submit_verdict call.",
-            },
-        ],
+        summary: "The Verifier finished without calling submit_verdict.",
+        issues: [],
+        protocolError: "The Verifier did not submit a structured verdict after one recovery prompt.",
     };
 }
+
+const VERDICT_RECOVERY_PROMPT =
+    "You ended the verification turn without calling submit_verdict. Call submit_verdict now with your final structured report. Do not do more review unless a required check is still running.";
 
 async function createPiVerifier(
     config: PiHostConfig,
@@ -245,35 +275,28 @@ async function createPiVerifier(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
         name: "submit_verdict",
         label: "Submit Verification Report",
-        description: "Call once after code review to submit the structured pass/fail report.",
-        promptSnippet: "Submit the final verification verdict",
+        description: "Call once after code review to submit the structured blocker/advisory report.",
         parameters: verdictSchema,
         async execute(_toolCallId, params: VerdictParams) {
             if (captured) {
                 throw new Error("A verdict was already submitted. Do not call submit_verdict again.");
             }
-            const hasBlocker = params.issues.some((issue) => issue.severity === "blocker");
-            if (params.clean && hasBlocker) {
-                throw new Error("clean=true is invalid when a blocker issue is present. Set clean=false or downgrade the issue.");
-            }
-            if (!params.clean && !hasBlocker) {
-                throw new Error("clean=false requires at least one issue with severity 'blocker'.");
-            }
-            const isClean = params.clean && !hasBlocker;
             captured = {
-                clean: isClean,
                 summary: params.summary,
                 issues: params.issues,
             };
             return {
                 content: [{ type: "text", text: "Verification report recorded." }],
                 details: captured,
-                terminate: isClean,
+                // A valid verdict ends the current turn; the session remains warm
+                // for the next verification pass.
+                terminate: true,
             };
         },
     };
 
     const session = await createSubagentSession(config, {
+        label: "Verifier",
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
@@ -288,12 +311,22 @@ async function createPiVerifier(
         session.dispose();
         throw new Error("Verifier session did not activate the expected read-only tool set.");
     }
+    const sessionErrors = trackSessionErrors(session);
 
     return {
         async verify(promptText, signal) {
             captured = undefined;
+            sessionErrors.clear();
             await promptWithAbort(session, promptText, signal);
-            return captured ?? fallbackVerifierReport(session.getLastAssistantText());
+            const firstFailure = sessionErrors.get();
+            if (firstFailure) throw new Error(`Verifier run failed: ${firstFailure}`);
+            if (!captured) {
+                sessionErrors.clear();
+                await promptWithAbort(session, VERDICT_RECOVERY_PROMPT, signal);
+                const recoveryFailure = sessionErrors.get();
+                if (recoveryFailure) throw new Error(`Verifier run failed: ${recoveryFailure}`);
+            }
+            return captured ?? fallbackVerifierReport();
         },
         dispose() {
             if (disposed) return;
@@ -304,13 +337,17 @@ async function createPiVerifier(
 }
 
 export async function createPiHost(ctx: ExtensionContext): Promise<AgentHost> {
-    const modelRuntime = await ModelRuntime.create();
+    const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
     const config: PiHostConfig = {
         cwd: ctx.cwd,
         model: ctx.model,
         thinkingLevel: ctx.thinkingLevel,
         modelRuntime,
         projectTrusted: ctx.isProjectTrusted(),
+        onWarning: (message) => {
+            if (ctx.hasUI) ctx.ui.notify(message, "warning");
+            else console.warn(`[coo] ${message}`);
+        },
     };
     return {
         createWorker: (options) => createPiWorker(config, options),

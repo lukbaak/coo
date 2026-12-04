@@ -24,18 +24,30 @@ describe("formatActionJournal", () => {
         expect(formatActionJournal([])).toBe("(no write/edit/bash actions)");
     });
 
-    it("truncates a journal that exceeds the character budget", () => {
-        const text = formatActionJournal(
-            [
-                { kind: "write", path: "src/a.ts" },
-                { kind: "write", path: "src/b.ts" },
-            ],
-            20,
-        );
+    it("does not truncate long commands or paths", () => {
+        const path = `src/${"a".repeat(900)}.ts`;
+        const command = `printf ${"x".repeat(900)}`;
+        const text = formatActionJournal([
+            { kind: "write", path },
+            { kind: "bash", command, exitCode: 1 },
+        ]);
 
-        expect(text).toContain("1 older action omitted");
-        expect(text).toContain("src/b.ts");
-        expect(text).not.toContain("src/a.ts");
+        expect(text).toContain(path);
+        expect(text).toContain(command);
+    });
+
+    it("keeps every action in a large journal", () => {
+        const bash = Array.from({ length: 100 }, (_, index) => ({
+            kind: "bash" as const,
+            command: `command-${index} ${"x".repeat(450)}`,
+            exitCode: 0,
+        }));
+        const text = formatActionJournal([{ kind: "write", path: "src/a.ts" }, ...bash]);
+
+        expect(text).toContain("write `src/a.ts`");
+        expect(text).toContain("command-0 ");
+        expect(text).toContain("command-99 ");
+        expect(text).not.toContain("omitted");
     });
 });
 

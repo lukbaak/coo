@@ -14,11 +14,10 @@ import type {
     WorkerTurnResult,
 } from "./agent-host.ts";
 
-const cleanReport: VerifierReport = { clean: true, summary: "looks good", issues: [] };
+const cleanReport: VerifierReport = { summary: "looks good", issues: [] };
 
 function blockerReport(file = "src/a.ts"): VerifierReport {
     return {
-        clean: false,
         summary: "found a blocker",
         issues: [{ severity: "blocker", file, issue: "broken behavior", suggestedFix: "fix it" }],
     };
@@ -115,6 +114,80 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.prompts[0]).toContain("Worker Actions");
         expect(warm.prompts[0]).toContain("src/a.ts");
         expect(warm.prompts[0]).not.toContain("Delegation Contract");
+    });
+
+    it("treats a report with only advisories as clean", async () => {
+        const worker = new FakeWorker(() => [writeA]);
+        const warm = new FakeVerifier([
+            {
+                summary: "one advisory",
+                issues: [
+                    {
+                        severity: "advisory",
+                        file: "src/a.ts",
+                        issue: "consider a different name",
+                        suggestedFix: "rename it",
+                    },
+                ],
+            },
+        ]);
+
+        const outcome = await runInnerWorkerVerifierLoop(
+            makeTaskSession(worker),
+            "implement it",
+            undefined,
+            undefined,
+            { verifierFactory: verifierFactory([warm]) },
+        );
+
+        expect(outcome.status).toBe("verified_clean");
+        expect(outcome.blockers).toEqual([]);
+        expect(outcome.advisories).toHaveLength(1);
+    });
+
+    it("passes the full Worker output to the Verifier", async () => {
+        const longOutput = `worker-${"x".repeat(7_000)}`;
+        const worker: WorkerAgent = {
+            async prompt() {
+                return { text: longOutput, actions: [writeA] };
+            },
+            dispose() {},
+        };
+        const warm = new FakeVerifier([cleanReport]);
+
+        await runInnerWorkerVerifierLoop(
+            makeTaskSession(worker),
+            "implement it",
+            undefined,
+            undefined,
+            { verifierFactory: verifierFactory([warm]) },
+        );
+
+        expect(warm.prompts[0]).toContain(longOutput);
+    });
+
+    it("fails the delegation when the Verifier reports a protocol error", async () => {
+        const worker = new FakeWorker(() => [writeA]);
+        const warm = new FakeVerifier([
+            {
+                summary: "The Verifier finished without a verdict.",
+                issues: [],
+                protocolError: "Missing submit_verdict.",
+            },
+        ]);
+
+        await expect(
+            runInnerWorkerVerifierLoop(
+                makeTaskSession(worker),
+                "implement it",
+                undefined,
+                undefined,
+                { verifierFactory: verifierFactory([warm]) },
+            ),
+        ).rejects.toThrow("Verifier protocol failure: Missing submit_verdict.");
+
+        expect(worker.calls).toBe(1);
+        expect(warm.disposed).toBe(true);
     });
 
     it("feeds warm verifier blockers back to the worker and sends only new actions on re-verification", async () => {

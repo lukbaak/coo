@@ -17,7 +17,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-    MAX_FOLLOWUPS,
     runInnerWorkerVerifierLoop,
     startNewTaskSession,
     type ActiveTaskSession,
@@ -25,14 +24,14 @@ import {
 import { createPiHost } from "./pi-host.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
-const LEAD_DENY_TOOLS = new Set(["write", "edit", "submit_verdict"]);
+const LEAD_DENY_TOOLS = new Set(["write", "edit", "powershell", "submit_verdict"]);
 
 const LEAD_SYSTEM_SECTION = `## coo Three-Agent Delegation (Lead)
 
 You are the Lead. You own the user conversation and a read-only view of the codebase. You never edit source files or change repository state yourself.
 
 - \`coo_start_task\`: start the Worker and the Verifier. It records the Worker's actions and runs the warm Worker/Verifier loop. If the current Verifier session previously requested changes and later reports clean, a clean-slate confirmation pass runs. The Worker stays warm afterwards.
-- \`coo_followup_task\`: send specific gaps to the still-warm Worker. It runs the same Worker/Verifier loop again. You may use it at most twice per task.
+- \`coo_followup_task\`: send specific gaps to the still-warm Worker. It runs the same Worker/Verifier loop again. Use it whenever another correction round is needed.
 
 Workflow:
 1. Explore the workspace and run tests or inspections as needed. You are read-only: do not modify source files, repository state, or the Git index. Delegate all source edits and actions that change repository state with \`coo_start_task\`.
@@ -77,6 +76,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             "Use coo_start_task for source edits and actions that change repository state.",
             "Provide a complete task specification with acceptance criteria and any relevant files.",
         ],
+        executionMode: "sequential",
         parameters: Type.Object({
             task: Type.String({ description: "Complete task specification for the Worker, including acceptance criteria and any relevant files." }),
         }),
@@ -109,12 +109,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 activeTask = taskSession;
                 setStatus(ctx, "coo: awaiting Lead sign-off");
                 return {
-                    content: [
-                        {
-                            type: "text",
-                            text: formatOutcomeForLead(outcome, 0),
-                        },
-                    ],
+                    content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),
                 };
             } catch (error) {
@@ -131,11 +126,12 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_followup_task",
         label: "Follow Up With the Warm Worker",
         description:
-            "Send follow-up instructions to the still-warm Worker and re-run the Verifier loop. At most two follow-ups are allowed per task.",
+            "Send follow-up instructions to the still-warm Worker and re-run the Verifier loop.",
         promptSnippet: "Ask the warm Worker to address remaining gaps, then re-verify with the Verifier",
         promptGuidelines: [
             "Use coo_followup_task to continue with a concrete remaining gap, including unresolved Verifier blockers after max_rounds_reached.",
         ],
+        executionMode: "sequential",
         parameters: Type.Object({
             followupInstructions: Type.String({
                 description: "Specific gaps or corrections found during the Lead's codebase refresh.",
@@ -152,17 +148,12 @@ export default function cooExtension(pi: ExtensionAPI): void {
             if (!task) {
                 throw new Error("No warm Worker session. Call coo_start_task first.");
             }
-            if (task.followupCount >= MAX_FOLLOWUPS) {
-                throw new Error(
-                    `Maximum Lead follow-up cap (${MAX_FOLLOWUPS}) reached. Report the current state to the user.`,
-                );
-            }
             delegationInFlight = true;
             try {
                 task.followupCount += 1;
                 task.workerBrief = `${task.workerBrief}\n\n## Follow-Up Request (Lead)\n${params.followupInstructions}`;
                 const report = (message: string) => {
-                    setStatus(ctx, `coo (followup ${task.followupCount}/${MAX_FOLLOWUPS}): ${message}`);
+                    setStatus(ctx, `coo (followup ${task.followupCount}): ${message}`);
                     onUpdate?.({
                         content: [{ type: "text", text: message }],
                         details: { phase: message },
@@ -182,12 +173,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 );
                 setStatus(ctx, "coo: awaiting Lead sign-off");
                 return {
-                    content: [
-                        {
-                            type: "text",
-                            text: formatOutcomeForLead(outcome, task.followupCount),
-                        },
-                    ],
+                    content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),
                 };
             } catch (error) {
@@ -202,10 +188,14 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     pi.on("session_start", async (_event, ctx) => {
         clearActiveTask();
-        const activeTools = pi.getAllTools()
-            .map((tool) => tool.name)
-            .filter((name) => !LEAD_DENY_TOOLS.has(name));
-        pi.setActiveTools(activeTools);
+        // The extension is unusable without its own tools, so keep them active
+        // even when the current active-tool set omitted them.
+        const activeTools = new Set(pi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
+        const availableTools = new Set(pi.getAllTools().map((tool) => tool.name));
+        for (const name of ["coo_start_task", "coo_followup_task"]) {
+            if (availableTools.has(name)) activeTools.add(name);
+        }
+        pi.setActiveTools([...activeTools]);
         setStatus(ctx, "coo: lead");
     });
 

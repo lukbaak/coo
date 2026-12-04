@@ -45,7 +45,20 @@ describe("actionFromToolResult", () => {
         ).toEqual({ kind: "bash", command: "pnpm test", exitCode: 0 });
     });
 
-    it("parses a failing bash command's exit code from the result text", () => {
+    it("uses the structured bash exit code", () => {
+        expect(
+            actionFromToolResult(
+                result({
+                    toolName: "bash",
+                    input: { command: "pnpm test" },
+                    isError: true,
+                    structuredContent: { exit_code: 7 },
+                }),
+            ),
+        ).toEqual({ kind: "bash", command: "pnpm test", exitCode: 7 });
+    });
+
+    it("records null when a failing bash result has no structured exit code", () => {
         expect(
             actionFromToolResult(
                 result({
@@ -55,24 +68,16 @@ describe("actionFromToolResult", () => {
                     content: [{ type: "text", text: "Command exited with code 2" }],
                 }),
             ),
-        ).toEqual({ kind: "bash", command: "pnpm test", exitCode: 2 });
-    });
-
-    it("uses null when no exit code is available", () => {
-        expect(
-            actionFromToolResult(
-                result({
-                    toolName: "bash",
-                    input: { command: "ssh host deploy" },
-                    isError: true,
-                    content: [{ type: "text", text: "Command terminated without an exit code" }],
-                }),
-            ),
-        ).toEqual({ kind: "bash", command: "ssh host deploy", exitCode: null });
+        ).toEqual({ kind: "bash", command: "pnpm test", exitCode: null });
     });
 
     it("ignores unrelated tools", () => {
         expect(actionFromToolResult(result({ toolName: "read" }))).toBeUndefined();
         expect(actionFromToolResult(result({ toolName: "grep" }))).toBeUndefined();
+        expect(
+            actionFromToolResult(
+                result({ toolName: "powershell", input: { command: "Remove-Item src/a.ts" } }),
+            ),
+        ).toBeUndefined();
     });
 });

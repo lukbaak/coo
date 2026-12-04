@@ -30,9 +30,13 @@ export interface VerifierIssue {
 }
 
 export interface VerifierReport {
-    clean: boolean;
     summary: string;
     issues: VerifierIssue[];
+    /**
+     * Set when the Verifier failed its output protocol. The orchestrator treats
+     * this as a delegation failure, not as a code defect.
+     */
+    protocolError?: string;
 }
 
 export interface VerifierAgent {
