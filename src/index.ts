@@ -39,7 +39,7 @@ Workflow:
 5. Only report success when the status is \`verified_clean\` and you have verified the user's request yourself. If a blocker clearly conflicts with the user's explicit request, explain the conflict to the user and let them decide; never silently ignore it or claim success while blockers remain.
 6. When your turn ends, the Worker is cleared automatically. \`coo_followup_task\` only works during the current turn; a later follow-up needs a new \`coo_start_task\`. A new task also clears any previous warm Worker.
 
-The Verifier receives the worker brief and all follow-up requests as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
+The Verifier receives the task specification and all follow-up requests as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
 
 All three agents can use skills: load a matching SKILL.md when a skill applies. You have bash access, but use it only for read-only inspection and tests; never change files or repository state yourself.`;
 
@@ -285,7 +285,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
     });
 
     // agent_settled fires after a normal finish and after an aborted run.
-    // Either way, warm workers must not leak into the next input. A halt is
+    // Either way, the warm Worker must not leak into the next input. A halt is
     // therefore handled by the same cleanup as a completed turn.
     pi.on("agent_settled", async (_event, ctx) => {
         clearActiveTask();
@@ -293,7 +293,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
     });
 
     // A rewind or branch starts a different path. The next input must be
-    // handled by the Lead first, so dispose the warm workers and their context.
+    // handled by the Lead first, so dispose the warm Worker and its context.
     pi.on("session_tree", async (_event, ctx) => {
         clearActiveTask();
         setStatus(ctx, "coo: lead");
