@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { WorkerAction } from "./action-journal.ts";
 import {
     runInnerWorkerVerifierLoop,
+    startNewTaskSession,
     type ActiveTaskSession,
     type VerifierFactory,
 } from "./orchestrator.ts";
-import type { VerifierAgent, VerifierReport, WorkerAgent, WorkerTurnResult } from "./subagent.ts";
+import type {
+    AgentHost,
+    VerifierAgent,
+    VerifierReport,
+    WorkerAgent,
+    WorkerTurnResult,
+} from "./agent-host.ts";
 
 const cleanReport: VerifierReport = { clean: true, summary: "looks good", issues: [] };
 
@@ -65,15 +72,13 @@ function verifierFactory(queue: FakeVerifier[]): VerifierFactory {
 
 function makeTaskSession(worker: WorkerAgent): ActiveTaskSession {
     return {
-        cwd: process.cwd(),
-        modelRuntime: undefined as unknown as ActiveTaskSession["modelRuntime"],
-        model: undefined,
-        thinkingLevel: undefined,
-        projectTrusted: false,
         workerBrief: "Test task specification.",
         journal: [],
         worker,
         followupCount: 0,
+        createVerifier: async () => {
+            throw new Error("This test must provide a verifier factory.");
+        },
     };
 }
 
@@ -258,5 +263,24 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(outcome.freshPasses).toBe(0);
         expect(outcome.actions).toEqual([{ kind: "bash", command: "pnpm test", exitCode: 0 }]);
         expect(warm.prompts[0]).toContain("bash `pnpm test` (exit 0)");
+    });
+});
+
+describe("startNewTaskSession", () => {
+    it("runs the host-neutral loop with a fake host", async () => {
+        const worker = new FakeWorker(() => [writeA]);
+        const verifier = new FakeVerifier([cleanReport]);
+        const host: AgentHost = {
+            createWorker: async () => worker,
+            createVerifier: async () => verifier,
+        };
+
+        const { taskSession, outcome } = await startNewTaskSession(host, { task: "verbatim task" });
+
+        expect(taskSession.workerBrief).toBe("verbatim task");
+        expect(worker.prompts[0]).toContain("verbatim task");
+        expect(outcome.status).toBe("verified_clean");
+        expect(outcome.actions).toEqual([writeA]);
+        expect(verifier.disposed).toBe(true);
     });
 });

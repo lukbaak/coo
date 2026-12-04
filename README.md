@@ -49,11 +49,15 @@ In Pi:
 
 ## Layout
 
-- `src/index.ts`: Lead tools, system-prompt section, and halt/rewind cleanup.
-- `src/orchestrator.ts`: Worker/Verifier inner loop and follow-up entry point.
-- `src/subagent.ts`: Worker and Verifier sessions, the verifier prompt, and the `submit_verdict` tool.
+- `src/index.ts`: Pi extension entry, Lead tools, system-prompt section, and halt/rewind cleanup.
+- `src/agent-host.ts`: host-neutral `AgentHost`, Worker, and Verifier contracts.
+- `src/pi-host.ts`: Pi adapter for Worker/Verifier sessions, prompts, and the `submit_verdict` tool.
+- `src/orchestrator.ts`: host-neutral Worker/Verifier inner loop and follow-up entry point.
 - `src/action-journal.ts`: worker action types, formatting, and deduplication.
-- `src/*.test.ts`: deterministic tests for the action journal, tool-result recording, and inner loop.
+- `src/prompts.ts`: host-neutral Worker/Verifier system prompts.
+- `src/report.ts`: host-neutral Lead-facing result formatting.
+- `src/*.test.ts`: deterministic tests for the action journal, Pi tool-result recording, and inner loop.
+- The loop, journal, prompts, and report are host-neutral; a DSH adapter can implement `AgentHost` with `ctx.subagents` without changing the loop.
 
 ## Notes
 

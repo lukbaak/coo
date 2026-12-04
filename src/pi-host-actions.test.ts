@@ -1,6 +1,6 @@
 import type { ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { actionFromToolResult } from "./subagent.ts";
+import { actionFromToolResult } from "./pi-host.ts";
 
 function result(overrides: Record<string, unknown>): ToolResultEvent {
     return {

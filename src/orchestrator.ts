@@ -5,20 +5,18 @@
  * Change detection is based on the worker's recorded actions.
  */
 
-import { ModelRuntime, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
     dedupeActions,
     formatActionJournal,
     type WorkerAction,
 } from "./action-journal.ts";
-import {
-    createWorker,
-    createVerifier,
-    type SubagentSessionOptions,
-    type VerifierAgent,
-    type VerifierIssue,
-    type WorkerAgent,
-} from "./subagent.ts";
+import type {
+    AgentHost,
+    HostAgentOptions,
+    VerifierAgent,
+    VerifierIssue,
+    WorkerAgent,
+} from "./agent-host.ts";
 
 const DEFAULT_MAX_ROUNDS = 20;
 export const MAX_FOLLOWUPS = 2;
@@ -26,17 +24,14 @@ export const MAX_FOLLOWUPS = 2;
 export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached";
 
 export interface ActiveTaskSession {
-    cwd: string;
-    modelRuntime: ModelRuntime;
-    model: ExtensionContext["model"];
-    thinkingLevel: ExtensionContext["thinkingLevel"];
-    projectTrusted: boolean;
     /** The task specification the Worker received, plus any follow-up requests appended by the Lead. */
     workerBrief: string;
     /** Cumulative write/edit/bash actions performed by the Worker. */
     journal: WorkerAction[];
     worker: WorkerAgent;
     followupCount: number;
+    /** Host verifier factory, captured for this task. */
+    createVerifier: VerifierFactory;
 }
 
 export interface CycleOutcome {
@@ -57,7 +52,7 @@ export interface StartTaskParams {
     task: string;
 }
 
-export type VerifierFactory = (options: SubagentSessionOptions) => Promise<VerifierAgent>;
+export type VerifierFactory = (options?: HostAgentOptions) => Promise<VerifierAgent>;
 
 export interface InnerLoopOptions {
     maxRounds?: number;
@@ -152,7 +147,7 @@ export async function runInnerWorkerVerifierLoop(
     options: InnerLoopOptions = {},
 ): Promise<CycleOutcome> {
     const maxRounds = Math.max(1, options.maxRounds ?? DEFAULT_MAX_ROUNDS);
-    const makeVerifier = options.verifierFactory ?? createVerifier;
+    const makeVerifier = options.verifierFactory ?? taskSession.createVerifier;
 
     let nextWorkerPrompt = initialWorkerPrompt;
     let freshPasses = 0;
@@ -167,11 +162,6 @@ export async function runInnerWorkerVerifierLoop(
     const getVerifier = async (): Promise<VerifierAgent> => {
         if (verifierState.current) return verifierState.current;
         const created = await makeVerifier({
-            cwd: taskSession.cwd,
-            model: taskSession.model,
-            thinkingLevel: taskSession.thinkingLevel,
-            modelRuntime: taskSession.modelRuntime,
-            projectTrusted: taskSession.projectTrusted,
             onToolStart: (toolName) => onStatus?.(`Verifier: ${toolName}`),
         });
         verifierState.current = created;
@@ -314,7 +304,7 @@ export async function runInnerWorkerVerifierLoop(
 }
 
 export async function startNewTaskSession(
-    ctx: ExtensionContext,
+    host: AgentHost,
     params: StartTaskParams,
     signal?: AbortSignal,
     onStatus?: (message: string) => void,
@@ -324,26 +314,16 @@ export async function startNewTaskSession(
     throwIfAborted(signal);
 
     onStatus?.("Starting Worker...");
-    const modelRuntime = await ModelRuntime.create();
-    const worker = await createWorker({
-        cwd: ctx.cwd,
-        model: ctx.model,
-        thinkingLevel: ctx.thinkingLevel,
-        modelRuntime,
-        projectTrusted: ctx.isProjectTrusted(),
+    const worker = await host.createWorker({
         onToolStart: (toolName) => onStatus?.(`Worker: ${toolName}`),
     });
 
     const taskSession: ActiveTaskSession = {
-        cwd: ctx.cwd,
-        modelRuntime,
-        model: ctx.model,
-        thinkingLevel: ctx.thinkingLevel,
-        projectTrusted: ctx.isProjectTrusted(),
         workerBrief,
         journal: [],
         worker,
         followupCount: 0,
+        createVerifier: (options) => host.createVerifier(options),
     };
 
     try {

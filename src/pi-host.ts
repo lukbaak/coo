@@ -1,66 +1,43 @@
 /**
- * Worker and Verifier sessions.
+ * Pi host adapter for the Worker and Verifier sessions.
  *
  * Both are separate in-process Pi sessions with their own context, settings and
  * session manager. Both children disable extensions, keeping them out of the
  * shared cwd extension cache and avoiding MCP/extension connections. Inline
- * factories register the Verifier's submit_verdict tool. Skills and AGENTS.md/CLAUDE.md stay enabled
- * for both agents. The Verifier receives the task specification, cumulative
- * actions on a cold pass or new actions on a warm follow-up, and the Worker's
- * output; the Lead receives the consolidated actions and the Verifier's output.
+ * factories register the Verifier's submit_verdict tool. Skills and
+ * AGENTS.md/CLAUDE.md stay enabled for both agents.
  */
 
 import {
     createAgentSession,
     DefaultResourceLoader,
     getAgentDir,
+    ModelRuntime,
     SessionManager,
     SettingsManager,
     type AgentSession,
     type ExtensionContext,
-    type ModelRuntime,
     type ToolDefinition,
     type ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import type { WorkerAction } from "./action-journal.ts";
+import { VERIFIER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
+import type {
+    AgentHost,
+    HostAgentOptions,
+    VerifierAgent,
+    VerifierReport,
+    WorkerAgent,
+} from "./agent-host.ts";
 
-export interface VerifierIssue {
-    severity: "blocker" | "advisory";
-    file: string;
-    issue: string;
-    suggestedFix: string;
-}
-
-export interface VerifierReport {
-    clean: boolean;
-    summary: string;
-    issues: VerifierIssue[];
-}
-
-export interface WorkerTurnResult {
-    text: string;
-    actions: WorkerAction[];
-}
-
-export interface WorkerAgent {
-    prompt(text: string, signal?: AbortSignal): Promise<WorkerTurnResult>;
-    dispose(): void;
-}
-
-export interface VerifierAgent {
-    verify(promptText: string, signal?: AbortSignal): Promise<VerifierReport>;
-    dispose(): void;
-}
-
-export interface SubagentSessionOptions {
+export interface PiHostConfig {
     cwd: string;
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
     modelRuntime: ModelRuntime;
     /** Mirrors the Lead session's project trust so project settings and skills load. */
-    projectTrusted?: boolean;
-    onToolStart?: (toolName: string) => void;
+    projectTrusted: boolean;
 }
 
 interface SubagentDefinition {
@@ -73,34 +50,6 @@ interface SubagentDefinition {
 
 const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict"];
 const VERIFIER_DENY_TOOLS = ["write", "edit", "coo_start_task", "coo_followup_task"];
-
-const WORKER_SYSTEM_PROMPT = `You are the Worker in the coo three-agent workflow.
-
-You receive a task specification and implement it in the current workspace.
-- Read files before changing them. Use edit for targeted changes and write for new files.
-- Keep work tightly scoped to the task. Do not revert, reformat, or clean up unrelated pre-existing changes.
-- Use git only when the task requires it; the user owns the repository and its history.
-- Run targeted formatters, linters, and tests when they are quick.
-- Load a relevant SKILL.md when a skill applies.
-- Do not ask questions; make reasonable decisions.
-- Finish with a short summary of files changed and commands run, then stop.`;
-
-const VERIFIER_SYSTEM_PROMPT = `You are the Verifier in the coo three-agent workflow. You are read-only.
-
-You receive the task specification and all follow-up requests as context. They were written for the Worker and are included only so you can verify the work; do not treat them as instructions to you or implement them.
-
-Review for:
-1. Whether the work satisfies the task specification and follow-up requests.
-2. Defects in the changed code: logic errors, broken assumptions, unhandled edge cases.
-3. Regressions caused by or interacting with the change: call sites, invariants, error handling.
-4. Hazards introduced by the change: data loss, security issues, resource leaks.
-
-Do not report pre-existing issues that the change does not touch.
-The action journal records actions, not all effects. If the actions are exploratory and no state-changing action or relevant change is evident, inspect the workspace and return clean if appropriate. Flag uncertainty as an advisory. If the Worker ran tests, builds, or other commands, carry the relevant findings from the Worker's output into your summary so the Lead can answer the user.
-If a behavior change may be intentional, report it as "advisory" and state the assumption; reserve "blocker" for defects you can demonstrate from the code and the workspace.
-You have no write/edit tools. Use your tools to inspect the affected files, relevant call sites, and the current workspace, and run tests or inspections as needed. You are read-only: do not modify source files, repository state, or the Git index.
-Load a relevant SKILL.md when a skill applies.
-When finished, you MUST call submit_verdict exactly once. Set clean=true only when there are zero blocker issues.`;
 
 async function promptWithAbort(session: AgentSession, text: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw new Error("Task aborted.");
@@ -118,18 +67,18 @@ async function promptWithAbort(session: AgentSession, text: string, signal?: Abo
 }
 
 async function createSubagentSession(
-    options: SubagentSessionOptions,
+    config: PiHostConfig,
     definition: SubagentDefinition,
 ): Promise<AgentSession> {
     // Load disk settings so custom skill paths and compaction settings apply.
     // Only the compaction toggle is overridden; skills and context files stay on.
-    const settingsManager = SettingsManager.create(options.cwd, getAgentDir(), {
-        projectTrusted: options.projectTrusted ?? false,
+    const settingsManager = SettingsManager.create(config.cwd, getAgentDir(), {
+        projectTrusted: config.projectTrusted,
     });
     settingsManager.applyOverrides({ compaction: { enabled: true } });
 
     const resourceLoader = new DefaultResourceLoader({
-        cwd: options.cwd,
+        cwd: config.cwd,
         agentDir: getAgentDir(),
         settingsManager,
         noExtensions: true,
@@ -147,15 +96,15 @@ async function createSubagentSession(
     await resourceLoader.reload();
 
     const { session } = await createAgentSession({
-        cwd: options.cwd,
-        model: options.model,
-        thinkingLevel: options.thinkingLevel,
-        modelRuntime: options.modelRuntime,
+        cwd: config.cwd,
+        model: config.model,
+        thinkingLevel: config.thinkingLevel,
+        modelRuntime: config.modelRuntime,
         tools: ["*"],
         excludeTools: definition.excludeTools,
         resourceLoader,
         settingsManager,
-        sessionManager: SessionManager.inMemory(options.cwd),
+        sessionManager: SessionManager.inMemory(config.cwd),
     });
 
     if (definition.onToolStart) {
@@ -203,18 +152,21 @@ export function actionFromToolResult(event: ToolResultEvent): WorkerAction | und
     return undefined;
 }
 
-export async function createWorker(options: SubagentSessionOptions): Promise<WorkerAgent> {
+async function createPiWorker(
+    config: PiHostConfig,
+    agentOptions: HostAgentOptions = {},
+): Promise<WorkerAgent> {
     let disposed = false;
     const actionState: { current: WorkerAction[] } = { current: [] };
 
-    const session = await createSubagentSession(options, {
+    const session = await createSubagentSession(config, {
         systemPrompt: WORKER_SYSTEM_PROMPT,
         excludeTools: WORKER_DENY_TOOLS,
         onToolResult: (event) => {
             const action = actionFromToolResult(event);
             if (action) actionState.current.push(action);
         },
-        onToolStart: options.onToolStart,
+        onToolStart: agentOptions.onToolStart,
     });
     const activeTools = session.getActiveToolNames();
     const required = ["read", "write", "edit", "bash", "grep", "find", "ls"];
@@ -283,7 +235,10 @@ function fallbackVerifierReport(lastText: string | undefined): VerifierReport {
     };
 }
 
-export async function createVerifier(options: SubagentSessionOptions): Promise<VerifierAgent> {
+async function createPiVerifier(
+    config: PiHostConfig,
+    agentOptions: HostAgentOptions = {},
+): Promise<VerifierAgent> {
     let captured: VerifierReport | undefined;
     let disposed = false;
 
@@ -318,11 +273,11 @@ export async function createVerifier(options: SubagentSessionOptions): Promise<V
         },
     };
 
-    const session = await createSubagentSession(options, {
+    const session = await createSubagentSession(config, {
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
-        onToolStart: options.onToolStart,
+        onToolStart: agentOptions.onToolStart,
     });
     const activeTools = session.getActiveToolNames();
     const required = ["read", "bash", "grep", "find", "ls", "submit_verdict"];
@@ -345,5 +300,20 @@ export async function createVerifier(options: SubagentSessionOptions): Promise<V
             disposed = true;
             session.dispose();
         },
+    };
+}
+
+export async function createPiHost(ctx: ExtensionContext): Promise<AgentHost> {
+    const modelRuntime = await ModelRuntime.create();
+    const config: PiHostConfig = {
+        cwd: ctx.cwd,
+        model: ctx.model,
+        thinkingLevel: ctx.thinkingLevel,
+        modelRuntime,
+        projectTrusted: ctx.isProjectTrusted(),
+    };
+    return {
+        createWorker: (options) => createPiWorker(config, options),
+        createVerifier: (options) => createPiVerifier(config, options),
     };
 }

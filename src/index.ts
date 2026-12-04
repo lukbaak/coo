@@ -1,5 +1,8 @@
 /**
- * coo extension entry point.
+ * Pi extension entry point.
+ *
+ * The host-neutral orchestration loop lives in orchestrator.ts; this file owns
+ * the Pi tools, prompt, lifecycle, and Pi host wiring.
  *
  * The Lead (the Pi session that loads this extension) is read-only. It delegates
  * implementation to the Worker and independent review to the Verifier through
@@ -13,14 +16,14 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { formatActionJournal } from "./action-journal.ts";
 import {
     MAX_FOLLOWUPS,
     runInnerWorkerVerifierLoop,
     startNewTaskSession,
     type ActiveTaskSession,
-    type CycleOutcome,
 } from "./orchestrator.ts";
+import { createPiHost } from "./pi-host.ts";
+import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
 const LEAD_DENY_TOOLS = new Set(["write", "edit", "submit_verdict"]);
 
@@ -42,81 +45,6 @@ Workflow:
 The Verifier receives the task specification and all follow-up requests as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
 
 All three agents can use skills: load a matching SKILL.md when a skill applies. You have bash access, but use it only for read-only inspection and tests; never change files or repository state yourself.`;
-
-function clip(text: string, maxChars: number): string {
-    if (text.length <= maxChars) return text;
-    return `${text.slice(0, maxChars)}\n...[truncated]...`;
-}
-
-function formatIssues(title: string, issues: CycleOutcome["blockers"]): string {
-    if (issues.length === 0) return "";
-    const body = issues
-        .map(
-            (issue) =>
-                `- [${issue.severity}] \`${issue.file}\`: ${issue.issue}\n  Suggested fix: ${issue.suggestedFix}`,
-        )
-        .join("\n");
-    return `\n## ${title}\n${clip(body, 4_000)}`;
-}
-
-function nextStepFor(outcome: CycleOutcome): string {
-    switch (outcome.status) {
-        case "verified_clean":
-            return "Inspect the affected files and the workspace yourself, then verify the user's request. If fully satisfied, respond to the user. Otherwise call `coo_followup_task` with the exact remaining gap; the Worker is still warm.";
-        case "no_changes":
-            return "The latest round recorded no write/edit/bash actions. If blockers are listed, treat them as unresolved. Decide whether the task was already satisfied; if not, call `coo_followup_task` with a more explicit instruction.";
-        case "max_rounds_reached":
-            return "The inner round cap was reached before the latest Verifier blockers could be sent back to the Worker. The Verifier output and blockers above are unresolved. If follow-up budget remains, call `coo_followup_task` to continue with them; otherwise report the unresolved issues to the user.";
-    }
-}
-
-function toToolDetails(outcome: CycleOutcome) {
-    return {
-        status: outcome.status,
-        rounds: outcome.rounds,
-        freshPasses: outcome.freshPasses,
-        actions: outcome.actions,
-        workerOutput: outcome.workerOutput,
-        verifierOutput: outcome.verifierOutput,
-        blockers: outcome.blockers,
-        advisories: outcome.advisories,
-    };
-}
-
-function formatOutcomeForLead(outcome: CycleOutcome, followupsUsed: number): string {
-    const blockers = formatIssues("Unresolved Blockers", outcome.blockers);
-    const advisories = formatIssues("Non-Blocking Advisories", outcome.advisories);
-    const findings =
-        blockers || advisories
-            ? `${blockers}${advisories}`
-            : outcome.verifierOutput.trim()
-              ? "\n## Verifier Findings\nNo blockers or advisories."
-              : "";
-    const verifierOutput = outcome.verifierOutput.trim()
-        ? `\n## Verifier Output\n${clip(outcome.verifierOutput, 4_000)}`
-        : "";
-    const workerOutput =
-        outcome.status === "no_changes" && outcome.workerOutput.trim()
-            ? `\n## Worker Output\n${clip(outcome.workerOutput, 6_000)}`
-            : "";
-
-    return [
-        "# coo Delegation Result",
-        `Status: ${outcome.status}`,
-        `Inner rounds: ${outcome.rounds}`,
-        `Clean-slate Verifier passes: ${outcome.freshPasses}`,
-        `Lead follow-ups used: ${followupsUsed}/${MAX_FOLLOWUPS}`,
-        "",
-        "## Worker Actions",
-        formatActionJournal(outcome.actions, Number.POSITIVE_INFINITY),
-        workerOutput,
-        verifierOutput,
-        findings,
-        "",
-        "## Required Next Step",
-        nextStepFor(outcome),
-    ].join("\n");
-}
 
 export default function cooExtension(pi: ExtensionAPI): void {
     let activeTask: ActiveTaskSession | null = null;
@@ -169,8 +97,9 @@ export default function cooExtension(pi: ExtensionAPI): void {
                         details: { phase: message },
                     });
                 };
+                const host = await createPiHost(ctx);
                 const { taskSession, outcome } = await startNewTaskSession(
-                    ctx,
+                    host,
                     {
                         task: params.task,
                     },
