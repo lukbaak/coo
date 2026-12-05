@@ -12,8 +12,14 @@
  */
 
 import {
+    truncateToVisualLines,
+    type AgentToolResult,
+    type AgentToolUpdateCallback,
     type ExtensionAPI,
     type ExtensionContext,
+    type Theme,
+    type ToolDefinition,
+    type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -26,6 +32,13 @@ import { createPiHost } from "./pi-host.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
 const LEAD_DENY_TOOLS = new Set(["write", "edit", "powershell", "submit_verdict"]);
+const RESULT_PREVIEW_LINES = 10;
+
+export function writeHeadlessActivity(message: string): void {
+    for (const line of message.split("\n")) {
+        process.stderr.write(`[coo] ${line}\n`);
+    }
+}
 
 const LEAD_SYSTEM_SECTION = `## coo Workflow (Lead)
 
@@ -49,6 +62,71 @@ export function reportDelegationFailure(ctx: ExtensionContext, outcome: CycleOut
     const detail = outcome.error?.trim() ? `: ${outcome.error.trim()}` : ".";
     if (ctx.hasUI) ctx.ui.notify(`coo: ${label}${detail}`, "error");
     else console.error(`[coo] ${label}${detail}`);
+}
+
+type ToolRenderContext = Parameters<NonNullable<ToolDefinition["renderResult"]>>[3];
+
+/**
+ * Render coo tool results: show the latest lines while a delegation is running
+ * (tail preview) and the top lines once finished, with full expansion via Ctrl+O.
+ */
+export function renderCooToolResult(
+    result: AgentToolResult<unknown>,
+    options: ToolRenderResultOptions,
+    theme: Theme,
+    context: ToolRenderContext,
+) {
+    const rawText = result.content
+        .filter((part): part is { type: "text"; text: string } => part.type === "text")
+        .map((part) => part.text)
+        .join("\n")
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "")
+        .replace(/\t/g, "   ");
+    const color = context.isError ? "error" : "toolOutput";
+    const styled = rawText
+        ? rawText
+              .split("\n")
+              .map((line) => theme.fg(color, line))
+              .join("\n")
+        : "";
+    const keep = options.isPartial ? "end" : "start";
+    let cachedWidth: number | undefined;
+    let cachedLines: string[] | undefined;
+
+    return {
+        render(width: number): string[] {
+            if (!styled || width <= 0) return [];
+            if (cachedLines !== undefined && cachedWidth === width) return cachedLines;
+            if (options.expanded) {
+                cachedLines = [
+                    ...truncateToVisualLines(styled, Number.POSITIVE_INFINITY, width, 0, "start").visualLines,
+                ];
+            } else {
+                const preview = truncateToVisualLines(styled, RESULT_PREVIEW_LINES, width, 0, keep);
+                const lines = [...preview.visualLines];
+                if (preview.skippedCount > 0) {
+                    const label =
+                        keep === "end"
+                            ? `... (${preview.skippedCount} earlier lines,`
+                            : `... (${preview.skippedCount} more lines,`;
+                    const hintText = `${theme.fg("muted", label)} ${context.keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`;
+                    const hintLine = truncateToVisualLines(hintText, 1, width, 0, "start").visualLines[0] ?? "";
+                    if (hintLine) {
+                        if (keep === "end") lines.unshift(hintLine);
+                        else lines.push(hintLine);
+                    }
+                }
+                cachedLines = lines;
+            }
+            cachedWidth = width;
+            return cachedLines;
+        },
+        invalidate(): void {
+            cachedWidth = undefined;
+            cachedLines = undefined;
+        },
+    };
 }
 
 export default function cooExtension(pi: ExtensionAPI): void {
@@ -78,6 +156,29 @@ export default function cooExtension(pi: ExtensionAPI): void {
         if (ctx) setStatus(ctx, undefined);
     }
 
+    function createDelegationCallbacks(
+        ctx: ExtensionContext,
+        statusPrefix: string,
+        onUpdate: AgentToolUpdateCallback<unknown> | undefined,
+    ) {
+        const activityLog: string[] = [];
+        const onStatus = (message: string) => {
+            setStatus(ctx, `${statusPrefix}: ${message}`);
+        };
+        const onActivity = (message: string) => {
+            const trimmed = message.trim();
+            if (!trimmed) return;
+            if (ctx.mode === "print") writeHeadlessActivity(trimmed);
+            if (!onUpdate) return;
+            activityLog.push(trimmed);
+            onUpdate({
+                content: [{ type: "text", text: activityLog.join("\n") }],
+                details: undefined,
+            });
+        };
+        return { onStatus, onActivity };
+    }
+
     pi.registerTool({
         name: "coo_start_task",
         label: "Start Task (Worker + Verifier)",
@@ -98,6 +199,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             },
             { additionalProperties: false },
         ),
+        renderResult: renderCooToolResult,
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (!params.task.trim()) {
                 throw new Error("Task specification must not be empty.");
@@ -108,13 +210,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             delegationInFlight = true;
             try {
                 clearActiveTask(ctx);
-                const report = (message: string) => {
-                    setStatus(ctx, `coo: ${message}`);
-                    onUpdate?.({
-                        content: [{ type: "text", text: message }],
-                        details: { phase: message },
-                    });
-                };
+                const { onStatus, onActivity } = createDelegationCallbacks(ctx, "coo", onUpdate);
                 const host = await createPiHost(ctx);
                 const { taskSession, outcome } = await startNewTaskSession(
                     host,
@@ -122,7 +218,8 @@ export default function cooExtension(pi: ExtensionAPI): void {
                         task: params.task,
                     },
                     signal,
-                    report,
+                    onStatus,
+                    onActivity,
                 );
                 activeTask = taskSession;
                 reportDelegationFailure(ctx, outcome);
@@ -158,6 +255,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             },
             { additionalProperties: false },
         ),
+        renderResult: renderCooToolResult,
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (!params.followupInstructions.trim()) {
                 throw new Error("Follow-up instructions must not be empty.");
@@ -173,13 +271,11 @@ export default function cooExtension(pi: ExtensionAPI): void {
             try {
                 task.followupCount += 1;
                 task.latestFollowup = params.followupInstructions;
-                const report = (message: string) => {
-                    setStatus(ctx, `coo (followup ${task.followupCount}): ${message}`);
-                    onUpdate?.({
-                        content: [{ type: "text", text: message }],
-                        details: { phase: message },
-                    });
-                };
+                const { onStatus, onActivity } = createDelegationCallbacks(
+                    ctx,
+                    `coo (followup ${task.followupCount})`,
+                    onUpdate,
+                );
                 const outcome = await runInnerWorkerVerifierLoop(
                     task,
                     [
@@ -191,8 +287,9 @@ export default function cooExtension(pi: ExtensionAPI): void {
                         "",
                         "Address the requested items while keeping unrelated changes intact, run relevant checks, and finish with a concise summary.",
                     ].join("\n"),
-                    report,
+                    onStatus,
                     signal,
+                    { onActivity },
                 );
                 reportDelegationFailure(ctx, outcome);
                 setOutcomeStatus(ctx, outcome);

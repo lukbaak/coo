@@ -1,7 +1,12 @@
-import type { ToolResultEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
-import { actionFromToolResult, toVerifierReport, verdictSchema } from "./pi-host.ts";
+import {
+    actionFromToolResult,
+    activityFromSessionEvent,
+    toVerifierReport,
+    verdictSchema,
+} from "./pi-host.ts";
 
 function result(overrides: Record<string, unknown>): ToolResultEvent {
     return {
@@ -111,5 +116,69 @@ describe("submit_verdict schema and mapping", () => {
         expect(() => toVerifierReport({ verdict: "clean", report: "   " })).toThrow(
             "submit_verdict requires a non-empty report.",
         );
+    });
+});
+
+describe("activityFromSessionEvent", () => {
+    it("formats tool_execution_start events with the agent label", () => {
+        const event = {
+            type: "tool_execution_start",
+            toolCallId: "call-1",
+            toolName: "read",
+            args: {},
+        } as unknown as AgentSessionEvent;
+
+        expect(activityFromSessionEvent("Worker", event)).toBe("Worker: read");
+        expect(activityFromSessionEvent("Verifier", event)).toBe("Verifier: read");
+    });
+
+    it("formats completed single-line and multi-line assistant messages and skips non-text parts", () => {
+        const single = {
+            type: "message_end",
+            message: {
+                role: "assistant",
+                content: [
+                    { type: "thinking", thinking: "internal reasoning" },
+                    { type: "text", text: "  Checked src/index.ts.  " },
+                    { type: "toolCall", id: "1", name: "read", arguments: {} },
+                ],
+            },
+        } as unknown as AgentSessionEvent;
+        expect(activityFromSessionEvent("Worker", single)).toBe("Worker: Checked src/index.ts.");
+
+        const multi = {
+            type: "message_end",
+            message: {
+                role: "assistant",
+                content: [
+                    { type: "text", text: "Updated two files:" },
+                    { type: "text", text: "- src/a.ts\n- src/b.ts" },
+                ],
+            },
+        } as unknown as AgentSessionEvent;
+        expect(activityFromSessionEvent("Verifier", multi)).toBe(
+            "Verifier:\nUpdated two files:\n- src/a.ts\n- src/b.ts",
+        );
+    });
+
+    it("ignores blank assistant messages, non-assistant messages, and streaming update events", () => {
+        expect(
+            activityFromSessionEvent("Worker", {
+                type: "message_end",
+                message: { role: "assistant", content: [{ type: "text", text: "   " }] },
+            } as unknown as AgentSessionEvent),
+        ).toBeUndefined();
+        expect(
+            activityFromSessionEvent("Worker", {
+                type: "message_end",
+                message: { role: "user", content: [{ type: "text", text: "prompt" }] },
+            } as unknown as AgentSessionEvent),
+        ).toBeUndefined();
+        expect(
+            activityFromSessionEvent("Worker", {
+                type: "message_update",
+                message: { role: "assistant", content: [{ type: "text", text: "partial" }] },
+            } as unknown as AgentSessionEvent),
+        ).toBeUndefined();
     });
 });

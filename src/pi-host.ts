@@ -16,6 +16,7 @@ import {
     SessionManager,
     SettingsManager,
     type AgentSession,
+    type AgentSessionEvent,
     type ExtensionContext,
     type ToolDefinition,
     type ToolResultEvent,
@@ -49,6 +50,7 @@ interface SubagentDefinition {
     extraTools?: Array<ToolDefinition<any, any, any>>;
     onToolResult?: (event: ToolResultEvent) => void;
     onToolStart?: (toolName: string) => void;
+    onActivity?: (message: string) => void;
     onWarning?: (message: string) => void;
 }
 
@@ -167,6 +169,13 @@ async function createSubagentSession(
             if (event.type === "tool_execution_start") onToolStart(event.toolName);
         });
     }
+    if (definition.onActivity) {
+        const onActivity = definition.onActivity;
+        session.subscribe((event) => {
+            const message = activityFromSessionEvent(definition.label, event);
+            if (message) onActivity(message);
+        });
+    }
     session.subscribe((event) => {
         let warning: string | undefined;
         if (event.type === "compaction_start" && event.reason === "overflow") {
@@ -188,6 +197,25 @@ async function createSubagentSession(
     }
 
     return session;
+}
+
+export function activityFromSessionEvent(
+    label: "Worker" | "Verifier",
+    event: AgentSessionEvent,
+): string | undefined {
+    if (event.type === "tool_execution_start") {
+        return `${label}: ${event.toolName}`;
+    }
+    if (event.type === "message_end" && event.message.role === "assistant") {
+        const text = event.message.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("\n")
+            .trim();
+        if (!text) return undefined;
+        return text.includes("\n") ? `${label}:\n${text}` : `${label}: ${text}`;
+    }
+    return undefined;
 }
 
 function extractBashExitCode(event: ToolResultEvent): number | null {
@@ -231,6 +259,7 @@ async function createPiWorker(
             if (action) actionState.current.push(action);
         },
         onToolStart: agentOptions.onToolStart,
+        onActivity: agentOptions.onActivity,
         onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();
@@ -361,6 +390,7 @@ async function createPiVerifier(
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
         onToolStart: agentOptions.onToolStart,
+        onActivity: agentOptions.onActivity,
         onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();

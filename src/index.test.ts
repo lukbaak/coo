@@ -1,6 +1,11 @@
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type {
+    ExtensionAPI,
+    ExtensionContext,
+    Theme,
+    ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import cooExtension, { reportDelegationFailure } from "./index.ts";
+import cooExtension, { renderCooToolResult, reportDelegationFailure, writeHeadlessActivity } from "./index.ts";
 import type { CycleOutcome } from "./orchestrator.ts";
 
 describe("cooExtension", () => {
@@ -50,6 +55,21 @@ describe("cooExtension", () => {
             type: "json_schema",
             strict: "prefer",
         });
+        expect(tools.get("coo_start_task")?.renderResult).toBe(renderCooToolResult);
+        expect(tools.get("coo_followup_task")?.renderResult).toBe(renderCooToolResult);
+    });
+
+    it("writes headless activity to stderr line by line", () => {
+        const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+        try {
+            writeHeadlessActivity("Worker: first\nsecond");
+            expect(write.mock.calls.map(([chunk]) => String(chunk))).toEqual([
+                "[coo] Worker: first\n",
+                "[coo] second\n",
+            ]);
+        } finally {
+            write.mockRestore();
+        }
     });
 
     it("notifies the UI or logs to stderr on worker and verification errors", () => {
@@ -85,5 +105,65 @@ describe("cooExtension", () => {
         } finally {
             errorSpy.mockRestore();
         }
+    });
+
+    it("renders partial results from the tail, full logs when expanded, and finished results from the top", () => {
+        const theme = {
+            fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+        } as unknown as Theme;
+        const makeContext = (isError = false) =>
+            ({
+                isError,
+                keyHint: (_binding: string, desc: string) => `[ctrl+o ${desc}]`,
+            }) as unknown as Parameters<typeof renderCooToolResult>[3];
+        const lines = Array.from({ length: 14 }, (_, index) => `line ${index + 1}`);
+        const result = { content: [{ type: "text" as const, text: lines.join("\n") }], details: undefined };
+
+        const partialCollapsed = renderCooToolResult(
+            result,
+            { isPartial: true, expanded: false },
+            theme,
+            makeContext(),
+        ).render(80);
+        expect(partialCollapsed[0]).toContain("4 earlier lines");
+        expect(partialCollapsed[0]).toContain("ctrl+o to expand");
+        expect(partialCollapsed[1]).toContain("line 5");
+        expect(partialCollapsed[partialCollapsed.length - 1]).toContain("line 14");
+
+        const partialExpanded = renderCooToolResult(
+            result,
+            { isPartial: true, expanded: true },
+            theme,
+            makeContext(),
+        ).render(80);
+        expect(partialExpanded).toHaveLength(14);
+        expect(partialExpanded[0]).toContain("line 1");
+        expect(partialExpanded[13]).toContain("line 14");
+
+        const finishedCollapsed = renderCooToolResult(
+            result,
+            { isPartial: false, expanded: false },
+            theme,
+            makeContext(),
+        ).render(80);
+        expect(finishedCollapsed[0]).toContain("line 1");
+        expect(finishedCollapsed[9]).toContain("line 10");
+        expect(finishedCollapsed[10]).toContain("4 more lines");
+
+        const errorLines = renderCooToolResult(
+            { content: [{ type: "text", text: "boom" }], details: undefined },
+            { isPartial: false, expanded: false },
+            theme,
+            makeContext(true),
+        ).render(80);
+        expect(errorLines.map((line) => line.trimEnd())).toEqual(["<error>boom</error>"]);
+        expect(
+            renderCooToolResult(
+                { content: [], details: undefined },
+                { isPartial: true, expanded: false },
+                theme,
+                makeContext(),
+            ).render(80),
+        ).toEqual([]);
     });
 });

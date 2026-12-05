@@ -62,6 +62,7 @@ In Pi:
 ## Notes
 
 - The action journal records Worker write/edit paths and bash commands, not file contents or outputs. The Verifier and Lead use it as pointers to the current workspace.
+- While a delegation runs in interactive mode, phase updates, Worker/Verifier tool names, completed assistant messages, and Verifier verdicts append to the coo tool's partial output (showing the latest lines when collapsed and the full log when expanded); the final tool result remains the Lead report. In print mode (`pi -p`), the same activity is written to stderr with a `[coo]` prefix.
 - Task, Worker output, Verifier summary, and Verifier change-request text are passed in full. The Verifier receives the current delegation's journal; the Lead receives the same actions. Identical repeated actions keep only their latest occurrence.
 - Worker and Verifier threshold compaction is silent unless it fails. Overflow compaction is warned and retried once; compaction warnings are included in the Lead result. A Worker failure returns `worker_error` and a Verifier failure returns `verification_error`, both with the current actions; an unrecoverable host failure fails the tool call.
 - The journal records actions, not all effects; remote or opaque commands may change state outside it.

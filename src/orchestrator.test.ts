@@ -156,6 +156,40 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.prompts[0]).toContain("Apply the latest fix.");
     });
 
+    it("forwards phases, Verifier activity, and Verifier verdicts to onActivity", async () => {
+        const worker = new FakeWorker(() => [writeA]);
+        const warm = new FakeVerifier([changeRequestReport(), cleanReport]);
+        const fresh = new FakeVerifier([cleanReport]);
+        const activities: string[] = [];
+
+        const verifiers = [warm, fresh];
+        await runInnerWorkerVerifierLoop(
+            makeTaskSession(worker),
+            "implement it",
+            undefined,
+            undefined,
+            {
+                verifierFactory: async (options) => {
+                    options?.onActivity?.("Verifier: reviewing files");
+                    const next = verifiers.shift();
+                    if (!next) throw new Error("No fake verifier left.");
+                    return next;
+                },
+                onActivity: (message) => activities.push(message),
+            },
+        );
+
+        expect(activities).toContain("Round 1/20: Worker implementing...");
+        expect(activities).toContain("Round 1/20: Verifier reviewing...");
+        expect(activities).toContain("Verifier: reviewing files");
+        expect(activities).toContain("Verifier (changes requested): broken behavior");
+        expect(activities).toContain("Verifier (clean): looks good");
+        expect(activities).toContain(
+            "Round 2/20: Verifier reported clean. Running clean-slate confirmation pass...",
+        );
+        expect(activities).toContain("Fresh Verifier (clean): looks good");
+    });
+
     it("returns the Worker actions when the Verifier reports a protocol error", async () => {
         const worker = new FakeWorker(() => [writeA]);
         const warm = new FakeVerifier([
@@ -502,5 +536,60 @@ describe("startNewTaskSession", () => {
         expect(outcome.status).toBe("verified_clean");
         expect(outcome.actions).toEqual([writeA]);
         expect(verifier.disposed).toBe(true);
+    });
+
+    it("rebinds warm Worker status and activity callbacks across follow-ups and clears them after each run", async () => {
+        let workerOptions: Parameters<AgentHost["createWorker"]>[0];
+        let turn = 0;
+        const worker: WorkerAgent = {
+            async prompt() {
+                turn += 1;
+                workerOptions?.onToolStart?.(`tool_${turn}`);
+                workerOptions?.onActivity?.(`Worker: summary ${turn}`);
+                return { text: `worker summary ${turn}`, actions: [writeA] };
+            },
+            dispose() {},
+        };
+        const host: AgentHost = {
+            createWorker: async (options) => {
+                workerOptions = options;
+                return worker;
+            },
+            createVerifier: async () => new FakeVerifier([cleanReport]),
+        };
+
+        const firstStatuses: string[] = [];
+        const firstActivities: string[] = [];
+        const { taskSession } = await startNewTaskSession(
+            host,
+            { task: "verbatim task" },
+            undefined,
+            (message) => firstStatuses.push(message),
+            (message) => firstActivities.push(message),
+        );
+
+        expect(firstStatuses).toContain("Starting Worker...");
+        expect(firstStatuses).toContain("Worker: tool_1");
+        expect(firstActivities).toContain("Starting Worker...");
+        expect(firstActivities).toContain("Worker: summary 1");
+        expect(taskSession.onStatus).toBeUndefined();
+        expect(taskSession.onActivity).toBeUndefined();
+
+        const followupStatuses: string[] = [];
+        const followupActivities: string[] = [];
+        await runInnerWorkerVerifierLoop(
+            taskSession,
+            "apply follow-up",
+            (message) => followupStatuses.push(message),
+            undefined,
+            { onActivity: (message) => followupActivities.push(message) },
+        );
+
+        expect(followupStatuses).toContain("Worker: tool_2");
+        expect(followupActivities).toContain("Worker: summary 2");
+        expect(firstStatuses).not.toContain("Worker: tool_2");
+        expect(firstActivities).not.toContain("Worker: summary 2");
+        expect(taskSession.onStatus).toBeUndefined();
+        expect(taskSession.onActivity).toBeUndefined();
     });
 });
