@@ -44,6 +44,7 @@ export interface PiHostConfig {
 interface SubagentDefinition {
     label: "Worker" | "Verifier";
     systemPrompt: string;
+    appendSystemPrompt?: string[];
     excludeTools?: string[];
     extraTools?: Array<ToolDefinition<any, any, any>>;
     onToolResult?: (event: ToolResultEvent) => void;
@@ -53,6 +54,14 @@ interface SubagentDefinition {
 
 const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
 const VERIFIER_DENY_TOOLS = ["write", "edit", "powershell", "coo_start_task", "coo_followup_task"];
+
+const PI_WORKER_TOOL_GUIDANCE = [
+    "- Use `read` instead of `cat` or `sed`; use `grep`, `find`, and `ls` instead of `bash` for searching and listing files.",
+    "- Use `edit` for targeted changes (batching edits to one file in a single call) and `write` only for new files or complete rewrites.",
+].join("\n");
+
+const PI_VERIFIER_TOOL_GUIDANCE =
+    "- Use `read` instead of `cat` or `sed`; use `grep`, `find`, and `ls` instead of `bash` for searching and listing files.";
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -130,7 +139,7 @@ async function createSubagentSession(
         noPromptTemplates: true,
         noThemes: true,
         systemPromptOverride: () => definition.systemPrompt,
-        appendSystemPromptOverride: () => [],
+        appendSystemPromptOverride: () => definition.appendSystemPrompt ?? [],
         extensionFactories: [
             (pi) => {
                 for (const tool of definition.extraTools ?? []) pi.registerTool(tool);
@@ -215,6 +224,7 @@ async function createPiWorker(
     const session = await createSubagentSession(config, {
         label: "Worker",
         systemPrompt: WORKER_SYSTEM_PROMPT,
+        appendSystemPrompt: [PI_WORKER_TOOL_GUIDANCE],
         excludeTools: WORKER_DENY_TOOLS,
         onToolResult: (event) => {
             const action = actionFromToolResult(event);
@@ -277,20 +287,33 @@ async function createPiWorker(
     };
 }
 
-const verdictSchema = Type.Object({
-    summary: Type.Optional(
-        Type.String({
-            description: "Final summary for the Lead when no changes are requested. Do not combine with changeRequest.",
-        }),
-    ),
-    changeRequest: Type.Optional(
-        Type.String({
-            description: "Text instructions for the Worker when changes are requested. Do not combine with summary.",
-        }),
-    ),
+const verdictValueSchema = Type.Unsafe<"clean" | "changes_requested">({
+    type: "string",
+    enum: ["clean", "changes_requested"],
+    description:
+        'Verification verdict. Provide `verdict` before `report`. Use "clean" when no qualifying defects remain; use "changes_requested" when blocking defects must be fixed.',
 });
 
-type VerdictParams = Static<typeof verdictSchema>;
+export const verdictSchema = Type.Object(
+    {
+        verdict: verdictValueSchema,
+        report: Type.String({
+            description:
+                'When verdict is "clean": concise verification summary for the Lead (what was verified, checks run, notable decisions, unverified assumptions). When verdict is "changes_requested": self-contained fix instructions for the Worker covering every blocking defect with exact file:line or command evidence and trigger conditions.',
+        }),
+    },
+    { additionalProperties: false },
+);
+
+export type VerdictParams = Static<typeof verdictSchema>;
+
+export function toVerifierReport(params: VerdictParams): VerifierReport {
+    const report = params.report.trim();
+    if (!report) {
+        throw new Error("submit_verdict requires a non-empty report.");
+    }
+    return params.verdict === "clean" ? { summary: report } : { changeRequest: report };
+}
 
 function fallbackVerifierReport(): VerifierReport {
     return {
@@ -300,7 +323,7 @@ function fallbackVerifierReport(): VerifierReport {
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    "You ended the verification turn without calling submit_verdict. Call submit_verdict now with either a summary (no changes) or a changeRequest (changes needed). Do not do more review unless a required check is still running.";
+    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with verdict ("clean" or "changes_requested") and report. Do not perform additional review or tool calls.';
 
 async function createPiVerifier(
     config: PiHostConfig,
@@ -312,24 +335,15 @@ async function createPiVerifier(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
         name: "submit_verdict",
         label: "Submit Verification Report",
-        description: "Call once after code review with exactly one of summary or changeRequest.",
+        description:
+            "Submit the final verification verdict. Call once as your sole final tool call after completing all inspection and checks; this ends your turn.",
         executionMode: "sequential",
         parameters: verdictSchema,
+        constrainedSampling: { type: "json_schema", strict: "prefer" },
         async execute(_toolCallId, params: VerdictParams) {
             // A later call replaces an earlier batched/premature verdict; only
             // the final report from this verification pass is returned.
-            const summary = params.summary?.trim();
-            const changeRequest = params.changeRequest?.trim();
-            if (!summary && !changeRequest) {
-                throw new Error("submit_verdict requires summary or changeRequest.");
-            }
-            if (summary && changeRequest) {
-                throw new Error("submit_verdict accepts summary or changeRequest, not both.");
-            }
-            captured = {
-                summary: summary || undefined,
-                changeRequest: changeRequest || undefined,
-            };
+            captured = toVerifierReport(params);
             return {
                 content: [{ type: "text", text: "Verification report recorded." }],
                 details: captured,
@@ -343,6 +357,7 @@ async function createPiVerifier(
     const session = await createSubagentSession(config, {
         label: "Verifier",
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
+        appendSystemPrompt: [PI_VERIFIER_TOOL_GUIDANCE],
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
         onToolStart: agentOptions.onToolStart,

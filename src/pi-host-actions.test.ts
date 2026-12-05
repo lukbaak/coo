@@ -1,6 +1,7 @@
 import type { ToolResultEvent } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
-import { actionFromToolResult } from "./pi-host.ts";
+import { actionFromToolResult, toVerifierReport, verdictSchema } from "./pi-host.ts";
 
 function result(overrides: Record<string, unknown>): ToolResultEvent {
     return {
@@ -79,5 +80,36 @@ describe("actionFromToolResult", () => {
                 result({ toolName: "powershell", input: { command: "Remove-Item src/a.ts" } }),
             ),
         ).toBeUndefined();
+    });
+});
+
+describe("submit_verdict schema and mapping", () => {
+    it("accepts clean and changes_requested verdicts and rejects invalid shapes", () => {
+        expect(Value.Check(verdictSchema, { verdict: "clean", report: "Verified tests pass." })).toBe(true);
+        expect(
+            Value.Check(verdictSchema, {
+                verdict: "changes_requested",
+                report: "Fix null dereference at src/a.ts:12.",
+            }),
+        ).toBe(true);
+        expect(Value.Check(verdictSchema, { verdict: "approved", report: "ok" })).toBe(false);
+        expect(Value.Check(verdictSchema, { verdict: "clean" })).toBe(false);
+        expect(
+            Value.Check(verdictSchema, { verdict: "clean", report: "ok", extra: true }),
+        ).toBe(false);
+    });
+
+    it("maps verdict parameters to VerifierReport and rejects blank reports", () => {
+        expect(toVerifierReport({ verdict: "clean", report: "  All checks pass.  " })).toEqual({
+            summary: "All checks pass.",
+        });
+        expect(
+            toVerifierReport({ verdict: "changes_requested", report: "  Fix src/a.ts:10.  " }),
+        ).toEqual({
+            changeRequest: "Fix src/a.ts:10.",
+        });
+        expect(() => toVerifierReport({ verdict: "clean", report: "   " })).toThrow(
+            "submit_verdict requires a non-empty report.",
+        );
     });
 });

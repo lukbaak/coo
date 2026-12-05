@@ -32,6 +32,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).not.toContain("omitted");
         expect(text).not.toContain("Lead follow-ups used");
         expect(text).not.toContain("## Worker Output");
+        expect(text).not.toContain("\n\n\n");
     });
 
     it("reports verification errors, warnings, and the Worker summary", () => {
@@ -55,6 +56,8 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("Verifier context overflow compaction started.");
         expect(text).toContain("## Worker Output");
         expect(text).toContain("worker summary");
+        expect(text).toContain("take over verification");
+        expect(text).toContain("only re-runs if the Worker performs write/edit/bash actions");
     });
 
     it("labels Worker failures and includes their actions and summary", () => {
@@ -78,7 +81,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("partial summary");
     });
 
-    it("reports a pending Verifier change request", () => {
+    it("reports a pending Verifier change request on no_changes with dispute guidance", () => {
         const outcome: CycleOutcome = {
             status: "no_changes",
             rounds: 2,
@@ -95,5 +98,24 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("## Pending Change Request");
         expect(text).toContain("Please add the missing boundary check.");
         expect(text).toContain("## Worker Output");
+        expect(text).toContain("disputing or rejecting it");
+    });
+
+    it("uses direct no_changes guidance when no change request is pending", () => {
+        const outcome: CycleOutcome = {
+            status: "no_changes",
+            rounds: 1,
+            freshPasses: 0,
+            actions: [],
+            workerOutput: "Already implemented.",
+            verifierSummary: "",
+            warnings: [],
+        };
+
+        const text = formatOutcomeForLead(outcome);
+
+        expect(text).not.toContain("## Pending Change Request");
+        expect(text).not.toContain("disputing or rejecting it");
+        expect(text).toContain("whether the task was already satisfied");
     });
 });

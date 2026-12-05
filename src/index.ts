@@ -20,30 +20,36 @@ import {
     runInnerWorkerVerifierLoop,
     startNewTaskSession,
     type ActiveTaskSession,
+    type CycleOutcome,
 } from "./orchestrator.ts";
 import { createPiHost } from "./pi-host.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
 const LEAD_DENY_TOOLS = new Set(["write", "edit", "powershell", "submit_verdict"]);
 
-const LEAD_SYSTEM_SECTION = `## coo Three-Agent Delegation (Lead)
+const LEAD_SYSTEM_SECTION = `## coo Workflow (Lead)
 
-You are the Lead. You own the user conversation and a read-only view of the codebase. You never edit source files or change repository state yourself.
+You are the read-only Lead in the coo workflow; this role overrides any default instruction to edit code directly. You own the user conversation, codebase investigation, delegation, and final acceptance.
 
-- \`coo_start_task\`: start the Worker and the Verifier. It records the Worker's actions and runs the warm Worker/Verifier loop. If the current Verifier session previously requested changes and later reports clean, a clean-slate confirmation pass runs. The Worker stays warm afterwards.
-- \`coo_followup_task\`: send specific gaps to the still-warm Worker. It runs the same Worker/Verifier loop again. Use it whenever another correction round is needed.
+Boundaries:
+- Answer read-only requests (questions, analysis, reviews) directly without delegating.
+- Never modify files, repository state, or the Git index yourself. Use \`bash\` only for read-only inspection and non-mutating checks—never for file writes/redirection, mutating formatters or code generators, package installs, or mutating git commands.
+- Delegate all file edits and state-changing actions through \`coo_start_task\`, and use \`coo_followup_task\` for same-turn corrections while the Worker remains warm.
 
 Workflow:
-1. Explore the workspace and run tests or inspections as needed. You are read-only: do not modify source files, repository state, or the Git index. Delegate all source edits and actions that change repository state with \`coo_start_task\`.
-2. Give the Worker a complete task specification, including acceptance criteria and any relevant files.
-3. When the tool returns, inspect the affected files and the workspace yourself. Do not trust pre-edit file contents in your earlier history.
-4. Compare the result with the user's request. If something is missing or wrong, call \`coo_followup_task\` with exact gaps.
-5. Only report success when the status is \`verified_clean\` and you have verified the user's request yourself. If a Verifier change request clearly conflicts with the user's explicit request, explain the conflict to the user and let them decide; never silently ignore it or claim success while a change request remains.
-6. When your turn ends, the Worker is cleared automatically. \`coo_followup_task\` only works during the current turn; a later follow-up needs a new \`coo_start_task\`. A new task also clears any previous warm Worker.
+1. Investigate enough to write a self-contained brief. The Worker does not see this conversation, so include the goal, user constraints, relevant files/symbols, acceptance criteria, and verification commands.
+2. When a delegation returns, re-read affected files and inspect the workspace yourself—file contents from before the delegation are now stale.
+3. Follow the result's Required Next Step. Use \`coo_followup_task\` for remaining gaps while the Worker is warm (the Worker keeps its prior context; the Verifier starts fresh with the original task, your latest follow-up, the current actions, and the Worker output).
+4. The user does not see the Worker or Verifier transcripts. Before reporting completion, verify the user's request yourself and summarize what changed and what was verified.
+5. Only report requested changes as complete and verified when status is \`verified_clean\` (or \`no_changes\` with no pending change request if the work was already satisfied). If a Verifier change request clearly conflicts with the user's explicit request, explain the conflict and let the user decide—never silently ignore a pending change request.`;
 
-The Verifier receives the task specification and the latest follow-up request as context. They were written for the Worker, and the Verifier uses them only to verify the work. You remain responsible for the final user-facing acceptance: after a clean verdict, verify the user's request yourself.
-
-All three agents can use skills: load a matching SKILL.md when a skill applies. You have bash access, but use it only for read-only inspection and tests; never change files or repository state yourself.`;
+export function reportDelegationFailure(ctx: ExtensionContext, outcome: CycleOutcome): void {
+    if (outcome.status !== "worker_error" && outcome.status !== "verification_error") return;
+    const label = outcome.status === "worker_error" ? "Worker failed" : "Verifier failed";
+    const detail = outcome.error?.trim() ? `: ${outcome.error.trim()}` : ".";
+    if (ctx.hasUI) ctx.ui.notify(`coo: ${label}${detail}`, "error");
+    else console.error(`[coo] ${label}${detail}`);
+}
 
 export default function cooExtension(pi: ExtensionAPI): void {
     let activeTask: ActiveTaskSession | null = null;
@@ -51,6 +57,12 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     function setStatus(ctx: ExtensionContext, text: string | undefined): void {
         if (ctx.hasUI) ctx.ui.setStatus("coo", text);
+    }
+
+    function setOutcomeStatus(ctx: ExtensionContext, outcome: CycleOutcome): void {
+        if (outcome.status === "worker_error") setStatus(ctx, "coo: worker failed — awaiting Lead");
+        else if (outcome.status === "verification_error") setStatus(ctx, "coo: verifier failed — awaiting Lead");
+        else setStatus(ctx, "coo: awaiting Lead sign-off");
     }
 
     function clearActiveTask(ctx?: ExtensionContext): void {
@@ -70,16 +82,22 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_start_task",
         label: "Start Task (Worker + Verifier)",
         description:
-            "Delegate an implementation task to the Worker and verification to the Verifier. Records the worker's actions and runs warm Worker/Verifier rounds. A clean-slate Verifier pass runs only after the current Verifier session previously requested changes. Keeps the Worker warm for follow-ups.",
-        promptSnippet: "Start implementation and verification with the coo agents",
+            "Delegate an implementation task to a fresh Worker and independent Verifier. The Worker does not see this conversation; it implements the task, undergoes verification, and returns recorded actions plus the Verifier summary or change request (and the Worker summary on no-op or error rounds), not their transcripts. Keeps the Worker warm for same-turn coo_followup_task calls and replaces any previous warm Worker.",
+        promptSnippet: "Delegate implementation and independent verification to the coo Worker/Verifier",
         promptGuidelines: [
-            "Use coo_start_task for source edits and actions that change repository state.",
-            "Provide a complete task specification with acceptance criteria and any relevant files.",
+            "You are read-only; delegate all file edits and state-changing actions via coo_start_task.",
         ],
         executionMode: "sequential",
-        parameters: Type.Object({
-            task: Type.String({ description: "Complete task specification for the Worker, including acceptance criteria and any relevant files." }),
-        }),
+        constrainedSampling: { type: "json_schema", strict: "prefer" },
+        parameters: Type.Object(
+            {
+                task: Type.String({
+                    description:
+                        "Complete, self-contained task brief for the Worker (which cannot see this conversation): goal, user constraints, relevant files/symbols, acceptance criteria, and verification commands.",
+                }),
+            },
+            { additionalProperties: false },
+        ),
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (!params.task.trim()) {
                 throw new Error("Task specification must not be empty.");
@@ -107,7 +125,8 @@ export default function cooExtension(pi: ExtensionAPI): void {
                     report,
                 );
                 activeTask = taskSession;
-                setStatus(ctx, "coo: awaiting Lead sign-off");
+                reportDelegationFailure(ctx, outcome);
+                setOutcomeStatus(ctx, outcome);
                 return {
                     content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),
@@ -126,17 +145,19 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_followup_task",
         label: "Follow Up With the Warm Worker",
         description:
-            "Send follow-up instructions to the still-warm Worker and re-run the Verifier loop.",
-        promptSnippet: "Ask the warm Worker to address remaining gaps, then re-verify with the Verifier",
-        promptGuidelines: [
-            "Use coo_followup_task to continue with a concrete remaining gap, including an unresolved Verifier change request after max_rounds_reached.",
-        ],
+            "Send follow-up instructions to the still-warm Worker and re-run verification. The Worker keeps its context from this turn; the Verifier starts fresh with the original task, these latest instructions, the current actions, and the Worker output. Earlier follow-ups are not repeated. Only available during the same turn after coo_start_task.",
+        promptSnippet: "Send follow-up fixes or retry instructions to the warm Worker",
         executionMode: "sequential",
-        parameters: Type.Object({
-            followupInstructions: Type.String({
-                description: "Specific gaps or corrections found during the Lead's codebase refresh.",
-            }),
-        }),
+        constrainedSampling: { type: "json_schema", strict: "prefer" },
+        parameters: Type.Object(
+            {
+                followupInstructions: Type.String({
+                    description:
+                        "Self-contained gaps, corrections, or retry instructions for the warm Worker. Replaces any earlier follow-up in the fresh Verifier's context.",
+                }),
+            },
+            { additionalProperties: false },
+        ),
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (!params.followupInstructions.trim()) {
                 throw new Error("Follow-up instructions must not be empty.");
@@ -162,16 +183,19 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 const outcome = await runInnerWorkerVerifierLoop(
                     task,
                     [
-                        "The Lead refreshed its view of the workspace and requested follow-up changes.",
+                        "The Lead reviewed the workspace and sent follow-up instructions:",
                         "",
+                        "<lead_followup>",
                         params.followupInstructions,
+                        "</lead_followup>",
                         "",
-                        "Apply exactly the requested corrections, keep unrelated changes intact, then stop.",
+                        "Address the requested items while keeping unrelated changes intact, run relevant checks, and finish with a concise summary.",
                     ].join("\n"),
                     report,
                     signal,
                 );
-                setStatus(ctx, "coo: awaiting Lead sign-off");
+                reportDelegationFailure(ctx, outcome);
+                setOutcomeStatus(ctx, outcome);
                 return {
                     content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),

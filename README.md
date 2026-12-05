@@ -68,11 +68,11 @@ In Pi:
 - There is no baseline diff; pre-existing changes in touched files may be reviewed with the new work.
 - The Lead and Verifier have no `write`/`edit`/`powershell` tools and are prompted to stay read-only; this is not a bash sandbox. The Worker is the only agent with write tools.
 - The Worker may use git when the task requires it; the user owns the repository and its history.
-- The Verifier must call `submit_verdict` with either a summary or a changeRequest; a missing verdict is retried once in the same session. A Worker failure returns `worker_error`; a persistent Verifier failure, including a Verifier provider error, returns `verification_error`. Both preserve the current actions and leave the warm Worker available for the Lead to retry or report.
-- A change request is sent to the Worker as an external review that may lack context; the Worker may reject it with an explanation. A request from a new Verifier is labeled as new. If the Worker makes no tool calls, its summary returns to the Lead without another Verifier pass.
+- The Verifier must call `submit_verdict` with `verdict` (`"clean"` or `"changes_requested"`) and a non-empty `report`; a missing verdict is retried once in the same session. A Worker failure returns `worker_error`; a persistent Verifier failure, including a Verifier provider error, returns `verification_error`. Both notify the user (UI notification or stderr log), preserve the current actions, and leave the warm Worker available for the Lead to inspect, follow up, or report.
+- A change request is sent to the Worker as an external review that may lack context; the Worker may reject it with an explanation. A request from a replacement Verifier session (such as a clean-slate confirmation pass or a post-review follow-up) is labeled as new. If the Worker records no write/edit/bash actions, its summary returns to the Lead without another Verifier pass.
 - At `max_rounds_reached`, the Lead receives the latest Verifier output and pending change request; the request was not sent back to the Worker. The Lead can continue with a follow-up.
 - Only one delegation can run at a time; a concurrent `coo_start_task` or `coo_followup_task` call fails. Both tools run sequentially with sibling tool calls.
 - There are no coo slash commands; interact with the Lead through normal prompts.
-- A Verifier report is clean when it has no changeRequest; `submit_verdict` accepts either a summary or a changeRequest.
+- A Verifier report is clean when `submit_verdict` receives `verdict: "clean"`, which maps `report` to `summary`; `verdict: "changes_requested"` maps `report` to `changeRequest`.
 - Worker and Verifier sessions use a fresh `ModelRuntime` built from disk. Runtime-only provider registrations or API keys applied to the Lead session are not inherited.
 - Unit tests cover the controller; run a live `pnpm dev` session after changing the loop or verdict schema to validate provider behavior.
