@@ -153,8 +153,8 @@ function changeRequestPrompt(changeRequest: string, replacementVerifier: boolean
         );
     }
     rules.push(
-        "If you already have enough context to conclude no changes are needed, do not call tools; return your explanation directly (citing exact file:line or earlier command evidence) so it goes to the Lead without another Verifier pass.",
-        "If you need to inspect code or run checks first, verify before deciding. If you reject a request, leave the behavior unchanged and explain why with exact evidence; otherwise fix valid defects, re-run relevant checks, and stop.",
+        "If you already have enough context to conclude no changes are needed, return your explanation directly (citing exact file:line or earlier command evidence) so it goes to the Lead without another Verifier pass.",
+        "If you need more context, inspect the code or run checks before deciding. If you reject a request, leave the behavior unchanged and explain why with exact evidence; otherwise fix valid defects, re-run relevant checks, and stop.",
     );
     return [
         ...rules,
@@ -199,7 +199,7 @@ function makeOutcome(
         workerOutput,
         verifierSummary,
         changeRequest,
-        warnings,
+        warnings: [...warnings],
         error,
     };
 }
@@ -288,7 +288,7 @@ export async function runInnerWorkerVerifierLoop(
                     "worker_error",
                     round,
                     freshPasses,
-                    lastWorkerOutput,
+                    "",
                     verifierSummary,
                     errorText(error),
                 );
@@ -303,7 +303,7 @@ export async function runInnerWorkerVerifierLoop(
                     "worker_error",
                     round,
                     freshPasses,
-                    workerOutput,
+                    "",
                     verifierSummary,
                     turn.error,
                 );

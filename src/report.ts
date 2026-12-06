@@ -51,7 +51,7 @@ export function formatOutcomeForLead(outcome: CycleOutcome): string {
 
     if (
         (outcome.status === "no_changes" ||
-            outcome.status === "worker_error" ||
+            outcome.status === "max_rounds_reached" ||
             outcome.status === "verification_error") &&
         outcome.workerOutput.trim()
     ) {

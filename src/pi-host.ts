@@ -87,6 +87,7 @@ async function promptWithAbort(session: AgentSession, text: string, signal?: Abo
 interface SessionErrorState {
     clear(): void;
     get(): string | undefined;
+    lastAssistantText(): string;
     sawAssistantTurn(): boolean;
 }
 
@@ -96,10 +97,17 @@ interface SessionErrorState {
  */
 function trackSessionErrors(session: AgentSession): SessionErrorState {
     let lastError: string | undefined;
+    let lastText = "";
     let sawTurn = false;
     session.subscribe((event) => {
         if (event.type !== "turn_end" || event.message.role !== "assistant") return;
         sawTurn = true;
+        const text = event.message.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("\n")
+            .trim();
+        if (text) lastText = text;
         if (event.message.stopReason === "error") {
             lastError = event.message.errorMessage ?? "The model provider returned an error.";
         } else if (event.message.stopReason === "aborted") {
@@ -111,10 +119,14 @@ function trackSessionErrors(session: AgentSession): SessionErrorState {
     return {
         clear() {
             lastError = undefined;
+            lastText = "";
             sawTurn = false;
         },
         get() {
             return lastError;
+        },
+        lastAssistantText() {
+            return lastText;
         },
         sawAssistantTurn() {
             return sawTurn;
@@ -282,27 +294,29 @@ async function createPiWorker(
                 if (signal?.aborted) throw new Error("Task aborted.");
                 const failure = sessionErrors.get();
                 if (failure) {
+                    // A failed prompt has no authoritative handoff summary;
+                    // omit partial current-run text and let the Lead inspect.
                     return {
-                        text: session.getLastAssistantText() ?? "",
+                        text: "",
                         actions: [...actionState.current],
                         error: failure,
                     };
                 }
                 if (!sessionErrors.sawAssistantTurn()) {
                     return {
-                        text: session.getLastAssistantText() ?? "",
+                        text: "",
                         actions: [...actionState.current],
                         error: "Worker run completed without an assistant turn.",
                     };
                 }
                 return {
-                    text: session.getLastAssistantText() ?? "",
+                    text: sessionErrors.lastAssistantText(),
                     actions: [...actionState.current],
                 };
             } catch (error) {
                 if (signal?.aborted) throw error;
                 return {
-                    text: session.getLastAssistantText() ?? "",
+                    text: "",
                     actions: [...actionState.current],
                     error: errorText(error),
                 };
@@ -403,6 +417,9 @@ async function createPiVerifier(
         throw new Error("Verifier session did not activate the expected read-only tool set.");
     }
     const sessionErrors = trackSessionErrors(session);
+    session.subscribe((event) => {
+        if (event.type === "turn_start") captured = undefined;
+    });
 
     return {
         async verify(promptText, signal) {

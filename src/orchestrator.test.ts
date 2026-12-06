@@ -268,7 +268,7 @@ describe("runInnerWorkerVerifierLoop", () => {
 
         expect(outcome.status).toBe("worker_error");
         expect(outcome.actions).toEqual([writeA]);
-        expect(outcome.workerOutput).toBe("partial summary");
+        expect(outcome.workerOutput).toBe("");
         expect(outcome.error).toBe("provider unavailable");
     });
 
@@ -317,7 +317,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(worker.prompts[1]).toContain("reviewed by the external Verifier");
         expect(worker.prompts[1]).not.toContain("new external Verifier");
         expect(worker.prompts[1]).toContain("evaluate each point critically");
-        expect(worker.prompts[1]).toContain("do not call tools");
+        expect(worker.prompts[1]).toContain("inspect the code or run checks");
         expect(worker.prompts[1]).toContain("<verifier_change_request>");
         expect(worker.prompts[1]).toContain("broken behavior");
         expect(warm.prompts[0]).toContain("src/a.ts");
@@ -456,6 +456,38 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(outcome.rounds).toBe(2);
         expect(outcome.changeRequest).toBe("broken behavior");
         expect(warm.calls).toBe(1);
+    });
+
+    it("clones warnings so a later delegation cannot mutate an earlier outcome", async () => {
+        const taskSession = makeTaskSession(new FakeWorker(() => [writeA]));
+        const first = await runInnerWorkerVerifierLoop(
+            taskSession,
+            "implement it",
+            undefined,
+            undefined,
+            {
+                verifierFactory: async (options) => {
+                    options?.onWarning?.("first delegation warning");
+                    return new FakeVerifier([cleanReport]);
+                },
+            },
+        );
+
+        const second = await runInnerWorkerVerifierLoop(
+            taskSession,
+            "follow up",
+            undefined,
+            undefined,
+            {
+                verifierFactory: async (options) => {
+                    options?.onWarning?.("second delegation warning");
+                    return new FakeVerifier([cleanReport]);
+                },
+            },
+        );
+
+        expect(first.warnings).toEqual(["first delegation warning"]);
+        expect(second.warnings).toEqual(["second delegation warning"]);
     });
 
     it("stops at the round cap and returns the pending change request", async () => {

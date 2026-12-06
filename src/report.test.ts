@@ -60,7 +60,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("only re-runs if the Worker performs write/edit/bash actions");
     });
 
-    it("labels Worker failures and includes their actions and summary", () => {
+    it("labels Worker failures and includes their actions without a partial summary", () => {
         const outcome: CycleOutcome = {
             status: "worker_error",
             rounds: 1,
@@ -77,8 +77,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("Status: worker_error");
         expect(text).toContain("## Worker Error");
         expect(text).toContain("provider unavailable");
-        expect(text).toContain("## Worker Output");
-        expect(text).toContain("partial summary");
+        expect(text).not.toContain("## Worker Output");
     });
 
     it("reports a pending Verifier change request on no_changes with dispute guidance", () => {
@@ -99,6 +98,26 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("Please add the missing boundary check.");
         expect(text).toContain("## Worker Output");
         expect(text).toContain("disputing or rejecting it");
+    });
+
+    it("includes the Worker output at the round cap", () => {
+        const outcome: CycleOutcome = {
+            status: "max_rounds_reached",
+            rounds: 20,
+            freshPasses: 0,
+            actions: [{ kind: "write", path: "src/a.ts" }],
+            workerOutput: "last attempted fix",
+            verifierSummary: "",
+            changeRequest: "still failing",
+            warnings: [],
+        };
+
+        const text = formatOutcomeForLead(outcome);
+
+        expect(text).toContain("Status: max_rounds_reached");
+        expect(text).toContain("## Pending Change Request");
+        expect(text).toContain("## Worker Output");
+        expect(text).toContain("last attempted fix");
     });
 
     it("uses direct no_changes guidance when no change request is pending", () => {
