@@ -54,7 +54,8 @@ In Pi:
 - `src/pi-host.ts`: Pi adapter for Worker/Verifier sessions, prompts, and the `submit_verdict` tool.
 - `src/orchestrator.ts`: host-neutral Worker/Verifier inner loop and follow-up entry point.
 - `src/action-journal.ts`: worker action types, formatting, and deduplication.
-- `src/prompts.ts`: host-neutral Worker/Verifier system prompts.
+- `prompts/*.txt`: editable Lead, Worker, and Verifier system prompts; `src/prompts.generated.ts` is generated from them with `pnpm prompts:generate`.
+- `scripts/generate-prompts.mjs`: embeds `prompts/*.txt` into `src/prompts.generated.ts`.
 - `src/report.ts`: host-neutral Lead-facing result formatting.
 - `src/*.test.ts`: deterministic tests for the action journal, Pi tool-result recording, and inner loop.
 - The loop, journal, prompts, and report are host-neutral; a DSH adapter can implement `AgentHost` with `ctx.subagents` without changing the loop.

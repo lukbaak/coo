@@ -17,8 +17,11 @@
     },
     "scripts": {
         "typecheck": "tsc --noEmit",
-        "test": "vitest --run",
-        "dev": "pi -e ./src/index.ts"
+        "test": "node scripts/generate-prompts.mjs --check && vitest --run",
+        "prompts:generate": "node scripts/generate-prompts.mjs",
+        "prompts:check": "node scripts/generate-prompts.mjs --check",
+        "prepack": "node scripts/generate-prompts.mjs",
+        "dev": "node scripts/generate-prompts.mjs && pi -e ./src/index.ts"
     },
     "devEngines": {
         "packageManager": {
