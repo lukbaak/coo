@@ -168,10 +168,10 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_start_task",
         label: "Start Task (Worker + Verifier)",
         description:
-            "Delegate an implementation task to a fresh Worker and independent Verifier. The Worker does not see this conversation; it implements the task, undergoes verification, and returns recorded actions plus the Verifier summary or change request (and the Worker summary on no-op or error rounds), not their transcripts. Keeps the Worker warm for same-turn coo_followup_task calls and replaces any previous warm Worker.",
+            "Delegate an implementation task to a fresh Worker and independent Verifier. The Worker does not see your conversation with the user; it implements the task, undergoes verification, and returns recorded actions plus the Verifier summary or change request, and the Worker summary when available; not their transcripts. Keeps the Worker available with its context for coo_followup_task calls before you answer the current user message, and replaces any previous Worker.",
         promptSnippet: "Delegate implementation and independent verification to the coo Worker/Verifier",
         promptGuidelines: [
-            "You are read-only; delegate all file edits and state-changing actions via coo_start_task.",
+            "You are read-only; delegate all file edits and state-changing actions via coo_start_task or coo_followup_task.",
         ],
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
@@ -179,7 +179,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             {
                 task: Type.String({
                     description:
-                        "Complete, self-contained task brief for the Worker (which cannot see this conversation): goal, user constraints, relevant files/symbols, acceptance criteria, and verification commands.",
+                        "Self-contained task brief for the Worker (which cannot see your conversation with the user): the goal, constraints, relevant context, and what must be true when done.",
                 }),
             },
             { additionalProperties: false },
@@ -225,17 +225,17 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     pi.registerTool({
         name: "coo_followup_task",
-        label: "Follow Up With the Warm Worker",
+        label: "Follow Up With the Worker",
         description:
-            "Send follow-up instructions to the still-warm Worker and re-run verification. The Worker keeps its context from this turn; the Verifier starts fresh with the original task, these latest instructions, the current actions, and the Worker output. Earlier follow-ups are not repeated. Only available during the same turn after coo_start_task.",
-        promptSnippet: "Send follow-up fixes or retry instructions to the warm Worker",
+            "Send follow-up instructions to the current Worker and re-run verification. The Worker keeps its context from the current user request. Only available after coo_start_task and before you answer the current user message.",
+        promptSnippet: "Send follow-up fixes or retry instructions to the current Worker",
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 followupInstructions: Type.String({
                     description:
-                        "Self-contained gaps, corrections, or retry instructions for the warm Worker. Replaces any earlier follow-up in the fresh Verifier's context.",
+                        "Self-contained gaps, corrections, or retry instructions for the current Worker.",
                 }),
             },
             { additionalProperties: false },
@@ -250,7 +250,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             }
             const task = activeTask;
             if (!task) {
-                throw new Error("No warm Worker session. Call coo_start_task first.");
+                throw new Error("No active Worker session. Call coo_start_task first.");
             }
             delegationInFlight = true;
             try {

@@ -134,7 +134,7 @@ function formatVerifierPrompt(
         ].join("\n"),
     );
     sections.push(
-        "Inspect the affected files and current workspace with your available tools. The action journal records actions, not all effects; note any uncertainty. Call `submit_verdict` once as your sole final tool call when finished.",
+        "Inspect the affected files, current workspace, and other relevant state with your available tools. The action journal records actions, not all effects; note any uncertainty. Call `submit_verdict` once as your sole final tool call when finished.",
     );
     return sections.join("\n\n");
 }
