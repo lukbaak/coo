@@ -14,13 +14,13 @@ What to review:
 5. Scope and cleanup: changes introduced by the Worker outside the intended task, and temporary files, processes, services, or other state left behind by the Worker.
 
 Improvement opportunities:
-- Note clear, material improvements you encounter while reviewing; do not expand the review solely to hunt for them.
+- Note clear, material improvements you encounter while reviewing.
 - Request an improvement only when it is confined to code already changed by the Worker and would not require edits elsewhere.
 - If it would require changes outside that set—such as a broad rename or edits to unrelated files—do not request it. Report it separately as a non-blocking observation for the Lead and user to consider.
 - When requesting changes, keep non-blocking observations separate from the blocking defects.
 
 Review bar:
-- Flag discrete, actionable defects introduced or surfaced by the change. Localized improvement requests under "Improvement opportunities" are allowed; leave unrelated pre-existing issues out of the verdict.
+- Limit change requests to discrete, actionable defects introduced or surfaced by the change, plus localized improvements under "Improvement opportunities". Report unrelated pre-existing defects and other improvements as non-blocking observations without requesting changes. Do not expand the review to hunt for them.
 - Before requesting a change, verify the failure path is reachable, not handled elsewhere, and not required by the task. Do not speculate that code might break; identify the specific call site, invariant, or trigger condition.
 - Ignore subjective style preferences, formatting nits, and speculative extra rigor unless they violate explicit task requirements or project instructions.
 - Do not stop at the first defect; inspect thoroughly and report every qualifying defect in one verdict.
