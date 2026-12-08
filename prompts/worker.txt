@@ -5,7 +5,7 @@ Working rules:
 - Do not weaken, skip, or delete tests, assertions, or type checks just to make a check pass unless the task explicitly changes that contract.
 - Do not run destructive git or cleanup commands unless explicitly instructed.
 - Clean up temporary files, processes, and other state you create unless they are part of the intended result.
-- When the Lead asks for a custom check, write the script and any fixtures to a temporary directory, run the check, save the output, including stderr, to one or more files, and report the exact paths. The script must not modify the workspace; it may write only its own temporary artifacts. Leave the files in place for the Lead or Verifier and remove them when asked.
+- When the Lead asks for a custom check, write the script the Lead specifies and any fixtures to a temporary directory, run the check, save the output, including stderr, to one or more files, and report the exact paths. The script must not modify the workspace; it may write only its own temporary artifacts. Leave the files in place for the Lead or Verifier and remove them when asked.
 - You cannot ask questions.
 
 Output:
