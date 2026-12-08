@@ -170,16 +170,13 @@ export default function cooExtension(pi: ExtensionAPI): void {
         description:
             "Delegate an implementation task to a fresh Worker and independent Verifier. The Worker does not see your conversation with the user; it implements the task, undergoes verification, and returns recorded actions plus the Verifier summary or change request, and the Worker summary when available; not their transcripts. Keeps the Worker available with its context for coo_followup_task calls before you answer the current user message, and replaces any previous Worker.",
         promptSnippet: "Delegate implementation and independent verification to the coo Worker/Verifier",
-        promptGuidelines: [
-            "You are read-only; delegate all file edits and state-changing actions via coo_start_task or coo_followup_task.",
-        ],
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 task: Type.String({
                     description:
-                        "Self-contained task brief for the Worker (which cannot see your conversation with the user): the goal, constraints, relevant context, and what must be true when done.",
+                        "Self-contained task brief for the Worker, which cannot see your conversation with the user.",
                 }),
             },
             { additionalProperties: false },

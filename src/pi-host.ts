@@ -57,14 +57,6 @@ interface SubagentDefinition {
 const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
 const VERIFIER_DENY_TOOLS = ["write", "edit", "powershell", "coo_start_task", "coo_followup_task"];
 
-const PI_WORKER_TOOL_GUIDANCE = [
-    "- Use `read` instead of `cat` or `sed`; use `grep`, `find`, and `ls` instead of `bash` for searching and listing files.",
-    "- Use `edit` for targeted changes (batching edits to one file in a single call) and `write` only for new files or complete rewrites.",
-].join("\n");
-
-const PI_VERIFIER_TOOL_GUIDANCE =
-    "- Use `read` instead of `cat` or `sed`; use `grep`, `find`, and `ls` instead of `bash` for searching and listing files.";
-
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
@@ -264,7 +256,6 @@ async function createPiWorker(
     const session = await createSubagentSession(config, {
         label: "Worker",
         systemPrompt: WORKER_SYSTEM_PROMPT,
-        appendSystemPrompt: [PI_WORKER_TOOL_GUIDANCE],
         excludeTools: WORKER_DENY_TOOLS,
         onToolResult: (event) => {
             const action = actionFromToolResult(event);
@@ -333,16 +324,14 @@ async function createPiWorker(
 const verdictValueSchema = Type.Unsafe<"clean" | "changes_requested">({
     type: "string",
     enum: ["clean", "changes_requested"],
-    description:
-        'Verification verdict. Provide `verdict` before `report`. Use "clean" when no qualifying defects remain; use "changes_requested" when blocking defects must be fixed.',
+    description: "Verification verdict.",
 });
 
 export const verdictSchema = Type.Object(
     {
         verdict: verdictValueSchema,
         report: Type.String({
-            description:
-                'When verdict is "clean": concise verification summary for the Lead (what was verified, checks run, notable decisions, unverified assumptions). When verdict is "changes_requested": self-contained fix instructions for the Worker covering every blocking defect with exact file:line or command evidence and trigger conditions.',
+            description: "Verification report for the Lead or Worker.",
         }),
     },
     { additionalProperties: false },
@@ -378,8 +367,7 @@ async function createPiVerifier(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
         name: "submit_verdict",
         label: "Submit Verification Report",
-        description:
-            "Submit the final verification verdict. Call once as your sole final tool call after completing all inspection and checks; this ends your turn.",
+        description: "Submit the final verification verdict.",
         executionMode: "sequential",
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },
@@ -400,7 +388,6 @@ async function createPiVerifier(
     const session = await createSubagentSession(config, {
         label: "Verifier",
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
-        appendSystemPrompt: [PI_VERIFIER_TOOL_GUIDANCE],
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
         onToolStart: agentOptions.onToolStart,

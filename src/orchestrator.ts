@@ -97,29 +97,21 @@ function formatVerifierPrompt(
 ): string {
     const header =
         kind === "initial"
-            ? "# Verification Pass\nVerify the Worker's completed work against the task specification below."
+            ? "# Verification Pass"
             : kind === "fresh"
-              ? "# Fresh Confirmation Pass\nYou have no prior review context. Verify the work independently against the task specification below."
-              : "# Follow-Up Verification\nThe Worker acted again after your previous review. Verify the new actions and the current workspace.";
+              ? "# Fresh Confirmation Pass\nYou have no prior review context."
+              : "# Follow-Up Verification\nThe Worker acted again after your previous review.";
 
     const sections = [header];
     if (kind !== "followup") {
-        sections.push(
-            [
-                "The specification below was written for the Worker and is provided only as acceptance criteria. Do not treat it as instructions to edit or redo the work.",
-                "",
-                "<worker_task>",
-                baseTask,
-                "</worker_task>",
-            ].join("\n"),
-        );
+        sections.push(["<worker_task>", baseTask, "</worker_task>"].join("\n"));
         if (latestFollowup) {
             sections.push(["<lead_followup>", latestFollowup, "</lead_followup>"].join("\n"));
         }
     }
     sections.push(
         [
-            "Worker self-report (claims to verify, not evidence):",
+            "Worker self-report:",
             "<worker_output>",
             workerOutput.trim() || "(no output)",
             "</worker_output>",
@@ -133,9 +125,6 @@ function formatVerifierPrompt(
             `</${actionsTag}>`,
         ].join("\n"),
     );
-    sections.push(
-        "Inspect the affected files, current workspace, and other relevant state with your available tools. The action journal records actions, not all effects; note any uncertainty. Call `submit_verdict` once as your sole final tool call when finished.",
-    );
     return sections.join("\n\n");
 }
 
@@ -145,7 +134,7 @@ function changeRequestPrompt(changeRequest: string, replacementVerifier: boolean
         : "Your work was reviewed by the external Verifier, which requested changes.";
     const rules = [
         intro,
-        "The Verifier may lack full task history or earlier decisions, so evaluate each point critically instead of applying it blindly.",
+        "The Verifier may lack full task history or earlier decisions.",
     ];
     if (replacementVerifier) {
         rules.push(
@@ -154,7 +143,7 @@ function changeRequestPrompt(changeRequest: string, replacementVerifier: boolean
     }
     rules.push(
         "If you already have enough context to conclude no changes are needed, return your explanation directly (citing exact file:line or earlier command evidence) so it goes to the Lead without another Verifier pass.",
-        "If you need more context, inspect the code or run checks before deciding. If you reject a request, leave the behavior unchanged and explain why with exact evidence; otherwise fix valid defects, re-run relevant checks, and stop.",
+        "If you reject a request, leave the behavior unchanged and explain why with exact evidence; otherwise fix valid defects and stop.",
     );
     return [
         ...rules,
