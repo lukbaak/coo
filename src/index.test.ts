@@ -41,10 +41,10 @@ describe("cooExtension", () => {
         await sessionStart!({}, { hasUI: false } as ExtensionContext);
 
         expect(activeTools).toContain("read");
+        expect(activeTools).toContain("write");
+        expect(activeTools).toContain("edit");
         expect(activeTools).toContain("coo_start_task");
         expect(activeTools).toContain("coo_followup_task");
-        expect(activeTools).not.toContain("write");
-        expect(activeTools).not.toContain("edit");
         expect(activeTools).not.toContain("powershell");
 
         expect(tools.get("coo_start_task")?.constrainedSampling).toEqual({

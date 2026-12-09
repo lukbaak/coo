@@ -4,10 +4,12 @@
  * The host-neutral orchestration loop lives in orchestrator.ts; this file owns
  * the Pi tools, prompt, lifecycle, and Pi host wiring.
  *
- * The Lead (the Pi session that loads this extension) is read-only. It delegates
- * implementation to the Worker and independent review to the Verifier through
- * two tools. The Worker stays warm after a delegation so the Lead can request
- * follow-up fixes before responding; it is disposed when the Lead's run settles
+ * The Lead (the Pi session that loads this extension) does not change
+ * application, repository, or system state, but may write and run scratch
+ * checks. It delegates application, repository, and system state changes to
+ * the Worker and independent review to the Verifier through two tools. The
+ * Worker stays warm after a delegation so the Lead can request follow-up
+ * fixes before responding; it is disposed when the Lead's run settles
  * (including an aborted run), when the user rewinds, or on shutdown.
  */
 
@@ -32,7 +34,7 @@ import { createPiHost } from "./pi-host.ts";
 import { LEAD_SYSTEM_SECTION } from "./prompts.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
-const LEAD_DENY_TOOLS = new Set(["write", "edit", "powershell", "submit_verdict"]);
+const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
 
 export function writeHeadlessActivity(message: string): void {

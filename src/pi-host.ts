@@ -55,7 +55,18 @@ interface SubagentDefinition {
 }
 
 const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
-const VERIFIER_DENY_TOOLS = ["write", "edit", "powershell", "coo_start_task", "coo_followup_task"];
+const VERIFIER_DENY_TOOLS = ["powershell", "coo_start_task", "coo_followup_task"];
+const VERIFIER_REQUIRED_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "submit_verdict"];
+
+export function verifierToolSetError(activeTools: string[]): string | undefined {
+    if (
+        VERIFIER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
+        VERIFIER_DENY_TOOLS.some((name) => activeTools.includes(name))
+    ) {
+        return "Verifier session did not activate the expected verification tool set.";
+    }
+    return undefined;
+}
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -395,13 +406,10 @@ async function createPiVerifier(
         onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();
-    const required = ["read", "bash", "grep", "find", "ls", "submit_verdict"];
-    if (
-        required.some((name) => !activeTools.includes(name)) ||
-        VERIFIER_DENY_TOOLS.some((name) => activeTools.includes(name))
-    ) {
+    const toolSetError = verifierToolSetError(activeTools);
+    if (toolSetError) {
         session.dispose();
-        throw new Error("Verifier session did not activate the expected read-only tool set.");
+        throw new Error(toolSetError);
     }
     const sessionErrors = trackSessionErrors(session);
     session.subscribe((event) => {
