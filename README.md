@@ -1,21 +1,21 @@
 # coo
 
-A sequential three-agent workflow for Pi: a Lead that does not change application and system state, an implementation Worker, and an independent Verifier.
+A sequential three-agent workflow for Pi: a Lead that does not change application or system state, an implementation Worker, and an independent Verifier.
 
 ## How it works
 
-- The Lead is the Pi session that loads `src/index.ts`. It owns the user conversation and final judgment, delegates work through `coo_start_task` and `coo_followup_task`, and re-inspects the workspace and other state after a delegation. The task is a complete brief; the Worker does not see the user conversation.
-- The Worker implements the task and follow-up requests. It keeps context across rounds; `coo_followup_task` sends gaps and replaces the Verifier's latest follow-up request. A round with no write/edit/bash actions is `no_changes`, and the inner loop is capped at twenty rounds.
-- The Verifier independently reviews the Worker's result against the current task, the latest follow-up when present, and applicable project instructions. A cold pass receives the task, any follow-up, the current actions, and the Worker's output; a warm pass receives the new actions and output. A clean verdict from a session that has not requested changes ends the loop; a clean verdict after changes triggers a clean-slate confirmation pass.
-- The Lead receives the current delegation's actions and either the Verifier's summary or pending change request, plus the Worker's output on `no_changes` or `max_rounds_reached`. The Lead decides whether the user's request is satisfied.
+- The Lead is the Pi session that loads `src/index.ts`. It owns the user conversation and final judgment, delegates work through `coo_start_task` and `coo_followup_task`, and re-inspects the workspace and other state after a delegation. Each brief is self-contained; neither the Worker nor the Verifier sees the user conversation.
+- The Worker implements the task and follow-up requests. It keeps context across rounds; `coo_followup_task` sends a self-contained brief that replaces the active brief for verification. An initial round with no write/edit/bash actions is `no_changes`; once review starts, Worker replies always return to the Verifier until clean or the twenty-round cap.
+- The Verifier independently reviews the Worker's result against the active brief and applicable project instructions. A cold pass receives the active brief, recorded actions, and the Worker's output; a warm pass receives that round's recorded actions and output. A clean verdict from a session that has not requested changes ends the loop; a clean verdict after changes triggers a clean-slate confirmation pass.
+- The Lead receives the current delegation's actions and either the Verifier's summary or pending change request, plus the Worker's output on `no_changes`, `max_rounds_reached`, or `verification_error`. The Lead decides whether the user's request is satisfied.
 - All three agents load skills and project context; the Worker and Verifier load no extensions or MCP.
 
 ## Boundaries
 
-- Application and system state means application files, repository state, installed packages, services, databases, processes, configuration, and other state the application or its environment depends on.
-- The Lead and Verifier do not change application and system state. They may create, edit, and run scratch checks only under `.agents/tmp/coo/lead/` and `.agents/tmp/coo/verifier/`. The Worker uses `.agents/tmp/coo/worker/` for temporary files.
+- Application or system state means application files, repository state, installed packages, services, databases, processes, configuration, and other state the application or its environment depends on.
+- The Lead and Verifier do not change application or system state. They may create, edit, and run scratch checks only under `.agents/tmp/coo/lead/` and `.agents/tmp/coo/verifier/`. The Worker uses `.agents/tmp/coo/worker/` for temporary files.
 - The Worker is the only agent that changes application files, installed packages, repository state, or system state. All Lead state changes go through the coo tools.
-- Scratch files under `.agents/tmp/coo/` are not application and system state. The directories are gitignored. This boundary is prompt-enforced, not a sandbox.
+- Scratch files under `.agents/tmp/coo/` are not application or system state. The directories are gitignored. This boundary is prompt-enforced, not a sandbox.
 - The action journal records Worker write/edit paths and bash commands, not file contents or outputs. Lead and Verifier scratch writes are not recorded; Worker scratch writes are recorded as Worker actions.
 - The Worker may use git when the task requires it; the user owns the repository and its history.
 
@@ -33,7 +33,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 ## Limits
 
 - Only one delegation can run at a time; concurrent `coo_start_task` or `coo_followup_task` calls fail. There are no coo slash commands.
-- A Verifier change request is an external review; the Worker may reject it with an explanation. At `max_rounds_reached`, the pending request has not been sent back to the Worker.
+- A Verifier change request is an external review; the Worker may reject it with an explanation, which goes back to the Verifier for re-evaluation. At `max_rounds_reached`, the pending request has not been sent back to the Worker.
 - The journal records actions, not all effects. There is no baseline diff; pre-existing changes in touched files may be part of the review.
 - Worker and Verifier sessions use a fresh `ModelRuntime`; runtime-only provider registrations or API keys applied to the Lead session are not inherited.
 - The Verifier must call `submit_verdict` with `verdict` and a non-empty `report`; a missing verdict is retried once. Worker and Verifier failures preserve the current actions and notify the user.

@@ -47,6 +47,14 @@ describe("cooExtension", () => {
         expect(activeTools).toContain("coo_followup_task");
         expect(activeTools).not.toContain("powershell");
 
+        expect(tools.get("coo_start_task")?.label).toBe("Start Task");
+        expect(tools.get("coo_followup_task")?.label).toBe("Follow Up Task");
+        expect(tools.get("coo_start_task")?.promptSnippet).toBe(
+            "Delegate a state-changing task to a fresh Worker",
+        );
+        expect(tools.get("coo_followup_task")?.promptSnippet).toBe(
+            "Send follow-up instructions to the active Worker",
+        );
         expect(tools.get("coo_start_task")?.constrainedSampling).toEqual({
             type: "json_schema",
             strict: "prefer",

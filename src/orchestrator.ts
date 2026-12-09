@@ -1,8 +1,8 @@
 /**
  * Deterministic orchestration for the Worker <-> Verifier loop and the
- * Lead follow-up entry point.
+ * Lead task/follow-up entry points.
  *
- * Change detection is based on the worker's recorded actions.
+ * Initial no-change detection is based on the Worker's recorded actions.
  */
 
 import {
@@ -24,10 +24,8 @@ const DEFAULT_MAX_ROUNDS = 20;
 export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "verification_error";
 
 export interface ActiveTaskSession {
-    /** The complete task specification supplied by the Lead. */
-    baseTask: string;
-    /** The most recent Lead follow-up request, replacing any earlier one. */
-    latestFollowup?: string;
+    /** The active self-contained brief supplied by the Lead for the current delegation. */
+    currentTask: string;
     /** Write/edit/bash actions from the current delegation; reset per inner loop. */
     journal: WorkerAction[];
     worker: WorkerAgent;
@@ -88,26 +86,30 @@ function formatActivityEntry(label: string, text: string): string {
     return text.includes("\n") ? `${label}:\n${text}` : `${label}: ${text}`;
 }
 
+export function formatFollowupWorkerPrompt(followupInstructions: string): string {
+    return [
+        "Follow-up instructions from the Lead:",
+        "",
+        "<lead_followup>",
+        followupInstructions,
+        "</lead_followup>",
+    ].join("\n");
+}
+
 function formatVerifierPrompt(
-    kind: "initial" | "followup" | "fresh",
+    kind: "initial" | "followup",
     actions: WorkerAction[],
-    baseTask: string,
-    latestFollowup: string | undefined,
+    workerTask: string,
     workerOutput: string,
 ): string {
     const header =
-        kind === "initial"
-            ? "# Verification Pass"
-            : kind === "fresh"
-              ? "# Fresh Confirmation Pass\nYou have no prior review context."
-              : "# Follow-Up Verification\nThe Worker acted again after your previous review.";
+        kind === "followup"
+            ? "# Follow-Up Verification\nThe Worker responded to your previous review."
+            : "# Verification Pass";
 
     const sections = [header];
     if (kind !== "followup") {
-        sections.push(["<worker_task>", baseTask, "</worker_task>"].join("\n"));
-        if (latestFollowup) {
-            sections.push(["<lead_followup>", latestFollowup, "</lead_followup>"].join("\n"));
-        }
+        sections.push(["<worker_task>", workerTask, "</worker_task>"].join("\n"));
     }
     sections.push(
         [
@@ -117,12 +119,16 @@ function formatVerifierPrompt(
             "</worker_output>",
         ].join("\n"),
     );
-    const actionsTag = kind === "followup" ? "new_worker_actions" : "worker_actions";
+    const actionsLabel =
+        kind === "followup"
+            ? "Recorded Worker actions in this round:"
+            : "Recorded Worker actions:";
     sections.push(
         [
-            `<${actionsTag}>`,
+            actionsLabel,
+            "<worker_actions>",
             formatActionJournal(dedupeActions(actions)),
-            `</${actionsTag}>`,
+            "</worker_actions>",
         ].join("\n"),
     );
     return sections.join("\n\n");
@@ -130,27 +136,19 @@ function formatVerifierPrompt(
 
 function changeRequestPrompt(changeRequest: string, replacementVerifier: boolean): string {
     const intro = replacementVerifier
-        ? "Your work was reviewed by a new external Verifier with no prior review context, which requested changes."
-        : "Your work was reviewed by the external Verifier, which requested changes.";
-    const rules = [
-        intro,
-        "The Verifier may lack full task history or earlier decisions.",
-    ];
-    if (replacementVerifier) {
-        rules.push(
-            "Because this is a new Verifier session, it may raise an issue that was already resolved or intentionally left as-is. Do not reapply a change you previously rejected unless new evidence shows it is needed.",
-        );
-    }
-    rules.push(
-        "If you already have enough context to conclude no changes are needed, return your explanation directly (citing exact file:line or earlier command evidence) so it goes to the Lead without another Verifier pass.",
-        "If you reject a request, leave the behavior unchanged and explain why with exact evidence; otherwise fix valid defects and stop.",
-    );
+        ? "A fresh Verifier (with no prior review history) requested changes:"
+        : "The Verifier requested changes:";
+    const guidance = replacementVerifier
+        ? "Fix valid issues. Do not undo intentional decisions you already justified unless new evidence warrants it; if an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence."
+        : "Fix valid issues. If an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence.";
     return [
-        ...rules,
+        intro,
         "",
         "<verifier_change_request>",
         changeRequest,
         "</verifier_change_request>",
+        "",
+        guidance,
     ].join("\n");
 }
 
@@ -298,7 +296,7 @@ export async function runInnerWorkerVerifierLoop(
                 );
             }
 
-            if (roundActions.length === 0) {
+            if (!lastChangeRequest && roundActions.length === 0) {
                 return finish(
                     "no_changes",
                     round,
@@ -314,8 +312,7 @@ export async function runInnerWorkerVerifierLoop(
                 const warmPrompt = formatVerifierPrompt(
                     verifierHasContext ? "followup" : "initial",
                     verifierHasContext ? roundActions : taskSession.journal,
-                    taskSession.baseTask,
-                    taskSession.latestFollowup,
+                    taskSession.currentTask,
                     workerOutput,
                 );
                 emitPhase(`Round ${round}/${maxRounds}: Verifier reviewing...`);
@@ -341,7 +338,7 @@ export async function runInnerWorkerVerifierLoop(
                     "verification_error",
                     round,
                     freshPasses,
-                    lastWorkerOutput,
+                    workerOutput,
                     verifierSummary,
                     errorText(error),
                 );
@@ -360,10 +357,9 @@ export async function runInnerWorkerVerifierLoop(
                     const freshVerifier = await resetVerifier();
                     const freshReport = await freshVerifier.verify(
                         formatVerifierPrompt(
-                            "fresh",
+                            "initial",
                             taskSession.journal,
-                            taskSession.baseTask,
-                            taskSession.latestFollowup,
+                            taskSession.currentTask,
                             workerOutput,
                         ),
                         signal,
@@ -391,7 +387,7 @@ export async function runInnerWorkerVerifierLoop(
                         "verification_error",
                         round,
                         freshPasses,
-                        lastWorkerOutput,
+                        workerOutput,
                         verifierSummary,
                         errorText(error),
                     );
@@ -428,7 +424,7 @@ export async function startNewTaskSession(
     onStatus?: (message: string) => void,
     onActivity?: (message: string) => void,
 ): Promise<{ taskSession: ActiveTaskSession; outcome: CycleOutcome }> {
-    const baseTask = params.task;
+    const currentTask = params.task;
     throwIfAborted(signal);
 
     onStatus?.("Starting Worker...");
@@ -442,7 +438,7 @@ export async function startNewTaskSession(
     });
 
     taskSession = {
-        baseTask,
+        currentTask,
         journal: [],
         worker,
         followupCount: 0,
@@ -454,7 +450,7 @@ export async function startNewTaskSession(
     try {
         const outcome = await runInnerWorkerVerifierLoop(
             taskSession,
-            ["<task>", baseTask, "</task>", "", "Implement this task now."].join("\n"),
+            ["<task>", currentTask, "</task>"].join("\n"),
             onStatus,
             signal,
             { onActivity },
@@ -464,4 +460,22 @@ export async function startNewTaskSession(
         worker.dispose();
         throw error;
     }
+}
+
+export async function followupTaskSession(
+    taskSession: ActiveTaskSession,
+    followupInstructions: string,
+    signal?: AbortSignal,
+    onStatus?: (message: string) => void,
+    onActivity?: (message: string) => void,
+): Promise<CycleOutcome> {
+    taskSession.followupCount += 1;
+    taskSession.currentTask = followupInstructions;
+    return runInnerWorkerVerifierLoop(
+        taskSession,
+        formatFollowupWorkerPrompt(followupInstructions),
+        onStatus,
+        signal,
+        { onActivity },
+    );
 }

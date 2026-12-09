@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { WorkerAction } from "./action-journal.ts";
 import {
+    followupTaskSession,
+    formatFollowupWorkerPrompt,
     runInnerWorkerVerifierLoop,
     startNewTaskSession,
     type ActiveTaskSession,
@@ -69,7 +71,7 @@ function verifierFactory(queue: FakeVerifier[]): VerifierFactory {
 
 function makeTaskSession(worker: WorkerAgent): ActiveTaskSession {
     return {
-        baseTask: "Test task specification.",
+        currentTask: "Test task specification.",
         journal: [],
         worker,
         followupCount: 0,
@@ -106,7 +108,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.prompts[0]).not.toContain("<lead_followup>");
         expect(warm.prompts[0]).toContain("<worker_output>");
         expect(warm.prompts[0]).toContain("worker summary 1");
-        expect(warm.prompts[0]).toContain("<worker_actions>");
+        expect(warm.prompts[0]).toContain("Recorded Worker actions:\n<worker_actions>");
         expect(worker.calls).toBe(1);
         expect(warm.calls).toBe(1);
         expect(warm.disposed).toBe(true);
@@ -135,11 +137,11 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.prompts[0]).toContain(longOutput);
     });
 
-    it("passes the initial task and only the latest follow-up to the Verifier", async () => {
+    it("passes only the active follow-up brief as <worker_task> to the Verifier", async () => {
         const worker = new FakeWorker(() => [writeA]);
         const warm = new FakeVerifier([cleanReport]);
         const taskSession = makeTaskSession(worker);
-        taskSession.latestFollowup = "Apply the latest fix.";
+        taskSession.currentTask = "Apply the latest fix.";
 
         await runInnerWorkerVerifierLoop(
             taskSession,
@@ -150,9 +152,9 @@ describe("runInnerWorkerVerifierLoop", () => {
         );
 
         expect(warm.prompts[0]).toContain("<worker_task>");
-        expect(warm.prompts[0]).toContain("Test task specification.");
-        expect(warm.prompts[0]).toContain("<lead_followup>");
         expect(warm.prompts[0]).toContain("Apply the latest fix.");
+        expect(warm.prompts[0]).not.toContain("Test task specification.");
+        expect(warm.prompts[0]).not.toContain("<lead_followup>");
     });
 
     it("forwards phases, Verifier activity, and Verifier verdicts to onActivity", async () => {
@@ -313,14 +315,15 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.calls).toBe(2);
         expect(fresh.calls).toBe(1);
         expect(fresh.disposed).toBe(true);
-        expect(worker.prompts[1]).toContain("reviewed by the external Verifier");
-        expect(worker.prompts[1]).not.toContain("new external Verifier");
-        expect(worker.prompts[1]).toContain("The Verifier may lack full task history or earlier decisions.");
-        expect(worker.prompts[1]).toContain("If you reject a request");
+        expect(worker.prompts[1]).toContain("The Verifier requested changes:");
+        expect(worker.prompts[1]).not.toContain("fresh Verifier");
+        expect(worker.prompts[1]).toContain("If an item is invalid or conflicts with the task");
+        expect(worker.prompts[1]).not.toContain("write, edit, or bash");
         expect(worker.prompts[1]).toContain("<verifier_change_request>");
         expect(worker.prompts[1]).toContain("broken behavior");
         expect(warm.prompts[0]).toContain("src/a.ts");
-        expect(warm.prompts[1]).toContain("<new_worker_actions>");
+        expect(warm.prompts[1]).toContain("Recorded Worker actions in this round:\n<worker_actions>");
+        expect(warm.prompts[1]).not.toContain("<new_worker_actions>");
         expect(warm.prompts[1]).toContain("src/b.ts");
         expect(warm.prompts[1]).not.toContain("src/a.ts");
     });
@@ -335,7 +338,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         await runInnerWorkerVerifierLoop(taskSession, "implement it", undefined, undefined, {
             verifierFactory: verifierFactory([firstLoopVerifier]),
         });
-        taskSession.latestFollowup = "Tighten validation.";
+        taskSession.currentTask = "Tighten validation.";
 
         const outcome = await runInnerWorkerVerifierLoop(
             taskSession,
@@ -346,7 +349,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         );
 
         expect(outcome.status).toBe("verified_clean");
-        expect(worker.prompts[2]).toContain("reviewed by a new external Verifier");
+        expect(worker.prompts[2]).toContain("A fresh Verifier (with no prior review history) requested changes:");
     });
 
     it("does not label a follow-up verifier as new after an invalid prior report", async () => {
@@ -361,7 +364,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         });
         expect(first.status).toBe("verification_error");
 
-        taskSession.latestFollowup = "Tighten validation.";
+        taskSession.currentTask = "Tighten validation.";
         const outcome = await runInnerWorkerVerifierLoop(
             taskSession,
             "apply follow-up",
@@ -371,7 +374,7 @@ describe("runInnerWorkerVerifierLoop", () => {
         );
 
         expect(outcome.status).toBe("verified_clean");
-        expect(worker.prompts[2]).not.toContain("new external Verifier");
+        expect(worker.prompts[2]).not.toContain("fresh Verifier");
     });
 
     it("runs another fresh pass when the fresh session itself requested changes", async () => {
@@ -401,19 +404,22 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(warm.disposed).toBe(true);
         expect(freshOne.disposed).toBe(true);
         expect(freshTwo.disposed).toBe(true);
-        expect(freshOne.prompts[0]).toContain("Fresh Confirmation Pass");
+        expect(freshOne.prompts[0]).toContain("# Verification Pass");
+        expect(freshOne.prompts[0]).not.toContain("Confirmation");
         expect(freshOne.prompts[0]).toContain("<worker_output>");
         expect(freshOne.prompts[0]).toContain("worker summary 2");
         expect(freshOne.prompts[0]).toContain("src/a-1.ts");
         expect(freshOne.prompts[0]).toContain("src/a-2.ts");
-        expect(freshOne.prompts[1]).toContain("<new_worker_actions>");
+        expect(freshOne.prompts[1]).toContain("Recorded Worker actions in this round:\n<worker_actions>");
+        expect(freshOne.prompts[1]).not.toContain("<new_worker_actions>");
         expect(freshOne.prompts[1]).toContain("<worker_output>");
         expect(freshOne.prompts[1]).toContain("worker summary 3");
         expect(freshOne.prompts[1]).toContain("src/a-3.ts");
         expect(freshOne.prompts[1]).not.toContain("src/a-1.ts");
         expect(freshOne.prompts[1]).not.toContain("<worker_task>");
-        expect(worker.prompts[2]).toContain("new external Verifier");
-        expect(freshTwo.prompts[0]).toContain("Fresh Confirmation Pass");
+        expect(worker.prompts[2]).toContain("fresh Verifier");
+        expect(freshTwo.prompts[0]).toContain("# Verification Pass");
+        expect(freshTwo.prompts[0]).not.toContain("Confirmation");
         expect(freshTwo.prompts[0]).toContain("<worker_output>");
         expect(freshTwo.prompts[0]).toContain("worker summary 3");
         expect(freshTwo.prompts[0]).toContain("src/a-1.ts");
@@ -439,7 +445,30 @@ describe("runInnerWorkerVerifierLoop", () => {
         expect(worker.calls).toBe(1);
     });
 
-    it("reports no_changes with a pending change request when a follow-up round records no actions", async () => {
+    it("routes a no-action Worker rebuttal back to the Verifier and completes clean after confirmation", async () => {
+        const worker = new FakeWorker((round) => (round === 1 ? [writeA] : []));
+        const warm = new FakeVerifier([changeRequestReport(), cleanReport]);
+        const fresh = new FakeVerifier([cleanReport]);
+
+        const outcome = await runInnerWorkerVerifierLoop(
+            makeTaskSession(worker),
+            "implement it",
+            undefined,
+            undefined,
+            { verifierFactory: verifierFactory([warm, fresh]) },
+        );
+
+        expect(outcome.status).toBe("verified_clean");
+        expect(outcome.rounds).toBe(2);
+        expect(outcome.freshPasses).toBe(1);
+        expect(outcome.actions).toEqual([writeA]);
+        expect(warm.calls).toBe(2);
+        expect(warm.prompts[1]).toContain("worker summary 2");
+        expect(warm.prompts[1]).toContain("(no write/edit/bash actions)");
+        expect(fresh.calls).toBe(1);
+    });
+
+    it("keeps looping until max_rounds_reached when the Worker repeatedly takes no actions against change requests", async () => {
         const worker = new FakeWorker((round) => (round === 1 ? [writeA] : []));
         const warm = new FakeVerifier([changeRequestReport()]);
 
@@ -448,13 +477,14 @@ describe("runInnerWorkerVerifierLoop", () => {
             "implement it",
             undefined,
             undefined,
-            { verifierFactory: verifierFactory([warm]) },
+            { maxRounds: 3, verifierFactory: verifierFactory([warm]) },
         );
 
-        expect(outcome.status).toBe("no_changes");
-        expect(outcome.rounds).toBe(2);
+        expect(outcome.status).toBe("max_rounds_reached");
+        expect(outcome.rounds).toBe(3);
+        expect(warm.calls).toBe(3);
         expect(outcome.changeRequest).toBe("broken behavior");
-        expect(warm.calls).toBe(1);
+        expect(outcome.workerOutput).toBe("worker summary 3");
     });
 
     it("clones warnings so a later delegation cannot mutate an earlier outcome", async () => {
@@ -562,8 +592,8 @@ describe("startNewTaskSession", () => {
 
         const { taskSession, outcome } = await startNewTaskSession(host, { task: "verbatim task" });
 
-        expect(taskSession.baseTask).toBe("verbatim task");
-        expect(worker.prompts[0]).toContain("verbatim task");
+        expect(taskSession.currentTask).toBe("verbatim task");
+        expect(worker.prompts[0]).toBe("<task>\nverbatim task\n</task>");
         expect(outcome.status).toBe("verified_clean");
         expect(outcome.actions).toEqual([writeA]);
         expect(verifier.disposed).toBe(true);
@@ -622,5 +652,36 @@ describe("startNewTaskSession", () => {
         expect(firstActivities).not.toContain("Worker: summary 2");
         expect(taskSession.onStatus).toBeUndefined();
         expect(taskSession.onActivity).toBeUndefined();
+    });
+});
+
+describe("formatFollowupWorkerPrompt", () => {
+    it("wraps Lead follow-up instructions without redundant behavioral boilerplate", () => {
+        expect(formatFollowupWorkerPrompt("Fix edge case X.")).toBe(
+            "Follow-up instructions from the Lead:\n\n<lead_followup>\nFix edge case X.\n</lead_followup>",
+        );
+    });
+});
+
+describe("followupTaskSession", () => {
+    it("increments followupCount, replaces currentTask for the Verifier, and prompts the warm Worker", async () => {
+        const worker = new FakeWorker(() => [writeA]);
+        const verifiers = [new FakeVerifier([cleanReport]), new FakeVerifier([cleanReport])];
+        const host: AgentHost = {
+            createWorker: async () => worker,
+            createVerifier: verifierFactory([...verifiers]),
+        };
+
+        const { taskSession } = await startNewTaskSession(host, { task: "Initial brief." });
+        const outcome = await followupTaskSession(taskSession, "Self-contained follow-up brief.");
+
+        expect(outcome.status).toBe("verified_clean");
+        expect(taskSession.followupCount).toBe(1);
+        expect(taskSession.currentTask).toBe("Self-contained follow-up brief.");
+        expect(worker.prompts[1]).toBe(
+            "Follow-up instructions from the Lead:\n\n<lead_followup>\nSelf-contained follow-up brief.\n</lead_followup>",
+        );
+        expect(verifiers[1]?.prompts[0]).toContain("<worker_task>\nSelf-contained follow-up brief.\n</worker_task>");
+        expect(verifiers[1]?.prompts[0]).not.toContain("Initial brief.");
     });
 });

@@ -31,7 +31,10 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain(verifierSummary);
         expect(text).not.toContain("omitted");
         expect(text).not.toContain("Lead follow-ups used");
+        expect(text).not.toContain("Inner rounds");
+        expect(text).not.toContain("Clean-slate Verifier passes");
         expect(text).not.toContain("## Worker Output");
+        expect(text).toContain("Re-inspect the workspace");
         expect(text).not.toContain("\n\n\n");
     });
 
@@ -57,7 +60,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("## Worker Output");
         expect(text).toContain("worker summary");
         expect(text).toContain("take over verification");
-        expect(text).toContain("only re-runs if the Worker performs write/edit/bash actions");
+        expect(text).toContain("re-runs only if the Worker runs write, edit, or bash tools");
     });
 
     it("labels Worker failures and includes their actions without a partial summary", () => {
@@ -80,26 +83,6 @@ describe("formatOutcomeForLead", () => {
         expect(text).not.toContain("## Worker Output");
     });
 
-    it("reports a pending Verifier change request on no_changes with dispute guidance", () => {
-        const outcome: CycleOutcome = {
-            status: "no_changes",
-            rounds: 2,
-            freshPasses: 0,
-            actions: [{ kind: "bash", command: "pnpm test", exitCode: 0 }],
-            workerOutput: "The requested change is unnecessary.",
-            verifierSummary: "",
-            changeRequest: "Please add the missing boundary check.",
-            warnings: [],
-        };
-
-        const text = formatOutcomeForLead(outcome);
-
-        expect(text).toContain("## Pending Change Request");
-        expect(text).toContain("Please add the missing boundary check.");
-        expect(text).toContain("## Worker Output");
-        expect(text).toContain("disputing or rejecting it");
-    });
-
     it("includes the Worker output at the round cap", () => {
         const outcome: CycleOutcome = {
             status: "max_rounds_reached",
@@ -120,7 +103,7 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("last attempted fix");
     });
 
-    it("uses direct no_changes guidance when no change request is pending", () => {
+    it("formats no_changes guidance when the Worker ran no write, edit, or bash tools", () => {
         const outcome: CycleOutcome = {
             status: "no_changes",
             rounds: 1,
@@ -133,8 +116,9 @@ describe("formatOutcomeForLead", () => {
 
         const text = formatOutcomeForLead(outcome);
 
+        expect(text).toContain("## Worker Output");
+        expect(text).toContain("Already implemented.");
         expect(text).not.toContain("## Pending Change Request");
-        expect(text).not.toContain("disputing or rejecting it");
         expect(text).toContain("whether the task was already satisfied");
     });
 });

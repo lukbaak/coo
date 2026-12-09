@@ -45,7 +45,6 @@ export interface PiHostConfig {
 interface SubagentDefinition {
     label: "Worker" | "Verifier";
     systemPrompt: string;
-    appendSystemPrompt?: string[];
     excludeTools?: string[];
     extraTools?: Array<ToolDefinition<any, any, any>>;
     onToolResult?: (event: ToolResultEvent) => void;
@@ -54,9 +53,11 @@ interface SubagentDefinition {
     onWarning?: (message: string) => void;
 }
 
-const WORKER_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "submit_verdict", "powershell"];
-const VERIFIER_DENY_TOOLS = ["powershell", "coo_start_task", "coo_followup_task"];
-const VERIFIER_REQUIRED_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "submit_verdict"];
+const BASE_REQUIRED_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
+const SUBAGENT_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "powershell"];
+const WORKER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
+const VERIFIER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
+const VERIFIER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];
 
 export function verifierToolSetError(activeTools: string[]): string | undefined {
     if (
@@ -156,7 +157,7 @@ async function createSubagentSession(
         noPromptTemplates: true,
         noThemes: true,
         systemPromptOverride: () => definition.systemPrompt,
-        appendSystemPromptOverride: () => definition.appendSystemPrompt ?? [],
+        appendSystemPromptOverride: () => [],
         extensionFactories: [
             (pi) => {
                 for (const tool of definition.extraTools ?? []) pi.registerTool(tool);
@@ -194,7 +195,7 @@ async function createSubagentSession(
     session.subscribe((event) => {
         let warning: string | undefined;
         if (event.type === "compaction_start" && event.reason === "overflow") {
-            warning = `${definition.label} context overflow compaction started; context, possibly including the current input, may be summarized.`;
+            warning = `${definition.label} hit context overflow and compacted its history; earlier details may be summarized.`;
         } else if (event.type === "compaction_end" && event.errorMessage) {
             warning = `${definition.label} context compaction failed: ${event.errorMessage}`;
         }
@@ -277,10 +278,9 @@ async function createPiWorker(
         onWarning: agentOptions.onWarning,
     });
     const activeTools = session.getActiveToolNames();
-    const required = ["read", "write", "edit", "bash", "grep", "find", "ls"];
     if (
         WORKER_DENY_TOOLS.some((name) => activeTools.includes(name)) ||
-        required.some((name) => !activeTools.includes(name))
+        BASE_REQUIRED_TOOLS.some((name) => !activeTools.includes(name))
     ) {
         session.dispose();
         throw new Error("Worker session did not activate the expected implementation tool set.");
@@ -342,7 +342,8 @@ export const verdictSchema = Type.Object(
     {
         verdict: verdictValueSchema,
         report: Type.String({
-            description: "Verification report for the Lead or Worker.",
+            description:
+                "Non-empty summary for the Lead (when clean) or blocking change request for the Worker (when changes_requested).",
         }),
     },
     { additionalProperties: false },
@@ -366,7 +367,7 @@ function fallbackVerifierReport(): VerifierReport {
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with verdict ("clean" or "changes_requested") and report. Do not perform additional review or tool calls.';
+    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with verdict ("clean" or "changes_requested") and report. Do not perform additional review or other tool calls.';
 
 async function createPiVerifier(
     config: PiHostConfig,
@@ -378,7 +379,7 @@ async function createPiVerifier(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
         name: "submit_verdict",
         label: "Submit Verification Report",
-        description: "Submit the final verification verdict.",
+        description: "Submit the final verification verdict and end this review pass.",
         executionMode: "sequential",
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },

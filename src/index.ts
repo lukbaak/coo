@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-    runInnerWorkerVerifierLoop,
+    followupTaskSession,
     startNewTaskSession,
     type ActiveTaskSession,
     type CycleOutcome,
@@ -36,6 +36,10 @@ import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
 const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
+
+function errorText(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
 
 export function writeHeadlessActivity(message: string): void {
     for (const line of message.split("\n")) {
@@ -168,17 +172,17 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     pi.registerTool({
         name: "coo_start_task",
-        label: "Start Task (Worker + Verifier)",
+        label: "Start Task",
         description:
-            "Delegate an implementation task to a fresh Worker and independent Verifier. The Worker does not see your conversation with the user; it implements the task, undergoes verification, and returns recorded actions plus the Verifier summary or change request, and the Worker summary when available; not their transcripts. Keeps the Worker available with its context for coo_followup_task calls before you answer the current user message, and replaces any previous Worker.",
-        promptSnippet: "Delegate implementation and independent verification to the coo Worker/Verifier",
+            "Delegate a state-changing task to a fresh Worker, replacing any active Worker, and run an independent Verifier pass on the result. Neither agent sees your conversation with the user. Returns recorded actions and the verification outcome, keeping the Worker session available for coo_followup_task until your turn ends.",
+        promptSnippet: "Delegate a state-changing task to a fresh Worker",
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 task: Type.String({
                     description:
-                        "Self-contained task brief for the Worker, which cannot see your conversation with the user.",
+                        "Self-contained task brief (goal, constraints, relevant context) for the Worker, assuming only the current workspace state is visible.",
                 }),
             },
             { additionalProperties: false },
@@ -186,7 +190,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
         renderResult: renderCooToolResult,
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
             if (!params.task.trim()) {
-                throw new Error("Task specification must not be empty.");
+                throw new Error("Task brief must not be empty.");
             }
             if (delegationInFlight) {
                 throw new Error("A delegation is already running; run one task at a time.");
@@ -214,8 +218,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 };
             } catch (error) {
                 clearActiveTask(ctx);
-                const message = error instanceof Error ? error.message : String(error);
-                throw new Error(`coo_start_task failed: ${message}`, { cause: error });
+                throw new Error(`coo_start_task failed: ${errorText(error)}`, { cause: error });
             } finally {
                 delegationInFlight = false;
             }
@@ -224,17 +227,17 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     pi.registerTool({
         name: "coo_followup_task",
-        label: "Follow Up With the Worker",
+        label: "Follow Up Task",
         description:
-            "Send follow-up instructions to the current Worker and re-run verification. The Worker keeps its context from the current user request. Only available after coo_start_task and before you answer the current user message.",
-        promptSnippet: "Send follow-up fixes or retry instructions to the current Worker",
+            "Send follow-up instructions to the active Worker and run a fresh Verifier pass on the result. Available after coo_start_task until your turn ends. Write instructions to be self-contained, assuming only the current workspace state is visible.",
+        promptSnippet: "Send follow-up instructions to the active Worker",
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 followupInstructions: Type.String({
                     description:
-                        "Self-contained gaps, corrections, or retry instructions for the current Worker.",
+                        "Self-contained follow-up brief (goal, constraints, relevant context) for the Worker, assuming only the current workspace state is visible.",
                 }),
             },
             { additionalProperties: false },
@@ -253,27 +256,17 @@ export default function cooExtension(pi: ExtensionAPI): void {
             }
             delegationInFlight = true;
             try {
-                task.followupCount += 1;
-                task.latestFollowup = params.followupInstructions;
                 const { onStatus, onActivity } = createDelegationCallbacks(
                     ctx,
-                    `coo (followup ${task.followupCount})`,
+                    `coo (followup ${task.followupCount + 1})`,
                     onUpdate,
                 );
-                const outcome = await runInnerWorkerVerifierLoop(
+                const outcome = await followupTaskSession(
                     task,
-                    [
-                        "The Lead reviewed the workspace and sent follow-up instructions:",
-                        "",
-                        "<lead_followup>",
-                        params.followupInstructions,
-                        "</lead_followup>",
-                        "",
-                        "Address the requested items while keeping unrelated changes intact, run relevant checks, and finish with a concise summary.",
-                    ].join("\n"),
-                    onStatus,
+                    params.followupInstructions,
                     signal,
-                    { onActivity },
+                    onStatus,
+                    onActivity,
                 );
                 reportDelegationFailure(ctx, outcome);
                 setOutcomeStatus(ctx, outcome);
@@ -283,8 +276,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 };
             } catch (error) {
                 clearActiveTask(ctx);
-                const message = error instanceof Error ? error.message : String(error);
-                throw new Error(`coo_followup_task failed: ${message}`, { cause: error });
+                throw new Error(`coo_followup_task failed: ${errorText(error)}`, { cause: error });
             } finally {
                 delegationInFlight = false;
             }
