@@ -174,15 +174,14 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_start_task",
         label: "Start Task",
         description:
-            "Delegate a state-changing task to a fresh Worker, replacing any active Worker, and run an independent Verifier pass on the result. Neither agent sees your conversation with the user. Returns recorded actions and the verification outcome, keeping the Worker session available for coo_followup_task until your turn ends.",
+            "Delegate a state-changing task to a fresh Worker (replacing any active Worker) and run a Verifier pass.",
         promptSnippet: "Delegate a state-changing task to a fresh Worker",
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 task: Type.String({
-                    description:
-                        "Self-contained task brief (goal, constraints, relevant context) for the Worker, assuming only the current workspace state is visible.",
+                    description: "Task brief for the Worker.",
                 }),
             },
             { additionalProperties: false },
@@ -229,15 +228,14 @@ export default function cooExtension(pi: ExtensionAPI): void {
         name: "coo_followup_task",
         label: "Follow Up Task",
         description:
-            "Send follow-up instructions to the active Worker and run a fresh Verifier pass on the result. Available after coo_start_task until your turn ends. Write instructions to be self-contained, assuming only the current workspace state is visible.",
+            "Send follow-up instructions to the current turn's active Worker and run a fresh Verifier pass (which sees only this brief, not earlier briefs).",
         promptSnippet: "Send follow-up instructions to the active Worker",
         executionMode: "sequential",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 followupInstructions: Type.String({
-                    description:
-                        "Self-contained follow-up brief (goal, constraints, relevant context) for the Worker, assuming only the current workspace state is visible.",
+                    description: "Follow-up brief for the active Worker.",
                 }),
             },
             { additionalProperties: false },

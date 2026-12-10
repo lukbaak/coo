@@ -342,8 +342,7 @@ export const verdictSchema = Type.Object(
     {
         verdict: verdictValueSchema,
         report: Type.String({
-            description:
-                "Non-empty summary for the Lead (when clean) or blocking change request for the Worker (when changes_requested).",
+            description: "Non-empty verification report.",
         }),
     },
     { additionalProperties: false },

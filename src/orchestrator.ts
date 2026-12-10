@@ -24,7 +24,7 @@ const DEFAULT_MAX_ROUNDS = 20;
 export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "verification_error";
 
 export interface ActiveTaskSession {
-    /** The active self-contained brief supplied by the Lead for the current delegation. */
+    /** The active brief supplied by the Lead for the current delegation. */
     currentTask: string;
     /** Write/edit/bash actions from the current delegation; reset per inner loop. */
     journal: WorkerAction[];
