@@ -8,7 +8,7 @@ Roles:
 - The Verifier independently reviews the Worker's result for code quality and task compliance.
 
 Boundaries:
-- Never modify project, repository, or system state directly (overriding any default instruction to edit files). Write and run temporary scratch checks only under `.agents/tmp/coo/lead/`.
+- Never modify application, repository, or system state directly (overriding any default instruction to edit files). Write and run temporary scratch checks only under `.agents/tmp/coo/lead/`.
 - Handle read-only requests yourself, and delegate all state changes through `coo_start_task` or `coo_followup_task`.
 
 Workflow:

@@ -1,6 +1,6 @@
 # coo
 
-A sequential three-agent workflow for Pi: a Lead that does not change application or system state, an implementation Worker, and an independent Verifier.
+A sequential three-agent workflow for Pi: a Lead that does not change application, repository, or system state, an implementation Worker, and an independent Verifier.
 
 ## How it works
 
@@ -12,10 +12,10 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 
 ## Boundaries
 
-- Application or system state means application files, repository state, installed packages, services, databases, processes, configuration, and other state the application or its environment depends on.
-- The Lead and Verifier do not change application or system state. They may create, edit, and run scratch checks only under `.agents/tmp/coo/lead/` and `.agents/tmp/coo/verifier/`. The Worker uses `.agents/tmp/coo/worker/` for temporary files.
-- The Worker is the only agent that changes application files, installed packages, repository state, or system state. All Lead state changes go through the coo tools.
-- Scratch files under `.agents/tmp/coo/` are not application or system state. The directories are gitignored. This boundary is prompt-enforced, not a sandbox.
+- Application, repository, or system state covers application files, repository state, installed packages, services, databases, processes, configuration, and other state the application or its environment depends on.
+- The Lead and Verifier do not change application, repository, or system state. They may create, edit, and run scratch checks only under `.agents/tmp/coo/lead/` and `.agents/tmp/coo/verifier/`. The Worker uses `.agents/tmp/coo/worker/` for temporary files.
+- The Worker is the only agent that changes application, repository, or system state. All Lead state changes go through the coo tools.
+- Scratch files under `.agents/tmp/coo/` are not application, repository, or system state. The directories are gitignored. This boundary is prompt-enforced, not a sandbox.
 - The action journal records Worker write/edit paths and bash commands, not file contents or outputs. Lead and Verifier scratch writes are not recorded; Worker scratch writes are recorded as Worker actions.
 - The Worker may use git when the task requires it; the user owns the repository and its history.
 
