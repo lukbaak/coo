@@ -19,6 +19,7 @@ import {
     type AgentToolUpdateCallback,
     type ExtensionAPI,
     type ExtensionContext,
+    type ExtensionToolContext,
     type Theme,
     type ToolDefinition,
     type ToolRenderResultOptions,
@@ -122,6 +123,9 @@ export function renderCooToolResult(
 
 export default function cooExtension(pi: ExtensionAPI): void {
     let activeTask: ActiveTaskSession | null = null;
+    // Shared mutable handle so warm Worker proxies and fresh Verifiers always
+    // execute forwarded tools against the currently active Lead tool call ctx.
+    let activeToolContext: { current: ExtensionToolContext | undefined } | null = null;
     let delegationInFlight = false;
 
     function setStatus(ctx: ExtensionContext, text: string | undefined): void {
@@ -136,7 +140,10 @@ export default function cooExtension(pi: ExtensionAPI): void {
 
     function clearActiveTask(ctx?: ExtensionContext): void {
         const task = activeTask;
+        const toolContext = activeToolContext;
         activeTask = null;
+        activeToolContext = null;
+        if (toolContext) toolContext.current = undefined;
         if (task) {
             try {
                 task.worker.dispose();
@@ -177,6 +184,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             "Delegate a state-changing task to a fresh Worker (replacing any active Worker) and run a Verifier pass.",
         promptSnippet: "Delegate a state-changing task to a fresh Worker",
         executionMode: "sequential",
+        reachesTools: () => "all",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
@@ -195,10 +203,15 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
             delegationInFlight = true;
+            const toolContext: { current: ExtensionToolContext | undefined } = { current: ctx };
             try {
                 clearActiveTask(ctx);
                 const { onStatus, onActivity } = createDelegationCallbacks(ctx, "coo", onUpdate);
-                const host = await createPiHost(ctx);
+                const host = await createPiHost(ctx, {
+                    getActiveTools: () => pi.getActiveTools(),
+                    getAllTools: () => pi.getAllTools(),
+                    getActiveToolContext: () => toolContext.current,
+                });
                 const { taskSession, outcome } = await startNewTaskSession(
                     host,
                     {
@@ -209,6 +222,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                     onActivity,
                 );
                 activeTask = taskSession;
+                activeToolContext = toolContext;
                 reportDelegationFailure(ctx, outcome);
                 setOutcomeStatus(ctx, outcome);
                 return {
@@ -219,6 +233,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 clearActiveTask(ctx);
                 throw new Error(`coo_start_task failed: ${errorText(error)}`, { cause: error });
             } finally {
+                toolContext.current = undefined;
                 delegationInFlight = false;
             }
         },
@@ -231,6 +246,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
             "Send follow-up instructions to the current turn's active Worker and run a fresh Verifier pass (which sees only this brief, not earlier briefs).",
         promptSnippet: "Send follow-up instructions to the active Worker",
         executionMode: "sequential",
+        reachesTools: () => "all",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
@@ -249,10 +265,12 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
             const task = activeTask;
-            if (!task) {
+            const toolContext = activeToolContext;
+            if (!task || !toolContext) {
                 throw new Error("No active Worker session. Call coo_start_task first.");
             }
             delegationInFlight = true;
+            toolContext.current = ctx;
             try {
                 const { onStatus, onActivity } = createDelegationCallbacks(
                     ctx,
@@ -276,6 +294,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
                 clearActiveTask(ctx);
                 throw new Error(`coo_followup_task failed: ${errorText(error)}`, { cause: error });
             } finally {
+                toolContext.current = undefined;
                 delegationInFlight = false;
             }
         },

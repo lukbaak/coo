@@ -77,12 +77,27 @@ describe("actionFromToolResult", () => {
         ).toEqual({ kind: "bash", command: "pnpm test", exitCode: null });
     });
 
-    it("ignores unrelated tools", () => {
+    it("ignores unrelated and forwarded extension tools", () => {
         expect(actionFromToolResult(result({ toolName: "read" }))).toBeUndefined();
         expect(actionFromToolResult(result({ toolName: "grep" }))).toBeUndefined();
         expect(
             actionFromToolResult(
                 result({ toolName: "powershell", input: { command: "Remove-Item src/a.ts" } }),
+            ),
+        ).toBeUndefined();
+        expect(
+            actionFromToolResult(
+                result({ toolName: "web_search", input: { query: "pi coding agent" } }),
+            ),
+        ).toBeUndefined();
+        expect(
+            actionFromToolResult(
+                result({ toolName: "web_fetch", input: { url: "https://example.com" } }),
+            ),
+        ).toBeUndefined();
+        expect(
+            actionFromToolResult(
+                result({ toolName: "mcp__docs__search", input: { query: "extensions" } }),
             ),
         ).toBeUndefined();
     });

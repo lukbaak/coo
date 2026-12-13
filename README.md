@@ -8,7 +8,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 - The Worker implements the task and follow-up requests. It keeps context across rounds; `coo_followup_task` sends a follow-up brief that replaces the active brief for verification. An initial round with no write/edit/bash actions is `no_changes`; once review starts, Worker replies always return to the Verifier until clean or the twenty-round cap.
 - The Verifier independently reviews the Worker's result against the active brief and applicable project instructions. A cold pass receives the active brief, recorded actions, and the Worker's output; a warm pass receives that round's recorded actions and output. A clean verdict from a session that has not requested changes ends the loop; a clean verdict after changes triggers a clean-slate confirmation pass.
 - The Lead receives the current delegation's actions and either the Verifier's summary or pending change request, plus the Worker's output on `no_changes`, `max_rounds_reached`, or `verification_error`. The Lead decides whether the user's request is satisfied.
-- All three agents load skills and project context; the Worker and Verifier load no extensions or MCP.
+- All three agents load skills and project context; the Worker and Verifier run with `noExtensions: true` (so extensions and MCP servers are not loaded per subagent), and active callable non-builtin Lead tools are forwarded to both Worker and Verifier through the Lead session's tool pipeline.
 
 ## Boundaries
 
@@ -23,7 +23,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 
 - `src/index.ts`: Pi extension entry, Lead tools, system-prompt section, and lifecycle cleanup.
 - `src/agent-host.ts`: host-neutral `AgentHost`, Worker, and Verifier contracts.
-- `src/pi-host.ts`: Pi adapter for Worker/Verifier sessions, prompts, and the `submit_verdict` tool.
+- `src/pi-host.ts`: Pi adapter for Worker/Verifier sessions, prompts, forwarded Lead tool proxies, and the `submit_verdict` tool.
 - `src/orchestrator.ts`: host-neutral Worker/Verifier inner loop and follow-up entry point.
 - `src/action-journal.ts`: Worker action types, formatting, and deduplication.
 - `prompts/*.txt`: editable prompt sources; `src/prompts.generated.ts` is generated and re-exported by `src/prompts.ts`.
@@ -35,7 +35,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 - Only one delegation can run at a time; concurrent `coo_start_task` or `coo_followup_task` calls fail. There are no coo slash commands.
 - A Verifier change request is an external review; the Worker may reject it with an explanation, which goes back to the Verifier for re-evaluation. At `max_rounds_reached`, the pending request has not been sent back to the Worker.
 - The journal records actions, not all effects. There is no baseline diff; pre-existing changes in touched files may be part of the review.
-- Worker and Verifier sessions use a fresh `ModelRuntime`; runtime-only provider registrations or API keys applied to the Lead session are not inherited.
+- Worker and Verifier sessions use a fresh `ModelRuntime` for their own model calls; runtime-only provider registrations or API keys applied to the Lead session are not inherited, though forwarded Lead tools still run in the Lead session's context.
 - The Verifier must call `submit_verdict` with `verdict` and a non-empty `report`; a missing verdict is retried once. Worker and Verifier failures preserve the current actions and notify the user.
 
 Development setup and commands are in [CONTRIBUTING.md](CONTRIBUTING.md).

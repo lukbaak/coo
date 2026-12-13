@@ -2,10 +2,12 @@
  * Pi host adapter for the Worker and Verifier sessions.
  *
  * Both are separate in-process Pi sessions with their own context, settings and
- * session manager. Both children disable extensions, keeping them out of the
- * shared cwd extension cache and avoiding MCP/extension connections. Inline
- * factories register the Verifier's submit_verdict tool. Skills and
- * AGENTS.md/CLAUDE.md stay enabled for both agents.
+ * session manager. Both children disable extensions (`noExtensions: true`),
+ * keeping them out of the shared cwd extension cache and avoiding duplicate
+ * MCP/extension connections. Inline factories register the Verifier's
+ * submit_verdict tool and proxy wrappers for active non-builtin Lead tools,
+ * which execute through the active Lead call's ExtensionToolContext.executeTool().
+ * Skills and AGENTS.md/CLAUDE.md stay enabled for both agents.
  */
 
 import {
@@ -17,11 +19,14 @@ import {
     SettingsManager,
     type AgentSession,
     type AgentSessionEvent,
+    type AgentToolResult,
     type ExtensionContext,
+    type ExtensionToolContext,
     type ToolDefinition,
+    type ToolInfo,
     type ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
 import type { WorkerAction } from "./action-journal.ts";
 import { VERIFIER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
 import type {
@@ -32,6 +37,20 @@ import type {
     WorkerAgent,
 } from "./agent-host.ts";
 
+export type CallableTool = ExtensionToolContext["tools"][number];
+export type ToolCallOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
+
+export interface LeadToolsSource {
+    getActiveTools: () => string[];
+    getAllTools: () => ToolInfo[];
+    getActiveToolContext: () => ExtensionToolContext | undefined;
+}
+
+export interface ForwardedToolFilterOptions {
+    excludeTools?: readonly string[];
+    existingToolNames?: Iterable<string>;
+}
+
 export interface PiHostConfig {
     cwd: string;
     model: ExtensionContext["model"];
@@ -40,9 +59,11 @@ export interface PiHostConfig {
     /** Mirrors the Lead session's project trust so project settings and skills load. */
     projectTrusted: boolean;
     onWarning: (message: string) => void;
+    /** Optional Lead tool bridge used to forward active non-builtin tools into subagents. */
+    leadTools?: LeadToolsSource;
 }
 
-interface SubagentDefinition {
+export interface SubagentDefinition {
     label: "Worker" | "Verifier";
     systemPrompt: string;
     excludeTools?: string[];
@@ -58,6 +79,139 @@ const SUBAGENT_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "powershell"
 const WORKER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
 const VERIFIER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
 const VERIFIER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];
+const FORWARD_EXCLUDED_TOOLS = new Set([
+    ...BASE_REQUIRED_TOOLS,
+    ...SUBAGENT_DENY_TOOLS,
+    "submit_verdict",
+]);
+
+function matchesToolEntry(entry: string, name: string): boolean {
+    if (!entry.includes("*")) return entry === name;
+    const pattern = entry
+        .split("*")
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+        .join(".*");
+    return new RegExp(`^${pattern}$`).test(name);
+}
+
+function isObjectSchema(value: unknown): value is TSchema {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Convert a nested Lead tool outcome into a subagent AgentToolResult.
+ *
+ * Preserves error status (even when Pi's runToolCall sets outcome.isError
+ * without setting outcome.result.isError), content, details, and
+ * structuredContent. Deliberately omits usage (already accounted on the Lead's
+ * parent coo tool result by NestedToolCallRunner) and terminate (so forwarded
+ * tools cannot short-circuit Worker/Verifier turns).
+ */
+export function toForwardedToolResult(
+    toolName: string,
+    outcome: ToolCallOutcome,
+): AgentToolResult<unknown> {
+    const raw = outcome.result;
+    const content = Array.isArray(raw?.content) ? raw.content : [];
+    const isError = outcome.isError === true;
+    return {
+        content:
+            isError && content.length === 0
+                ? [{ type: "text", text: `Tool "${toolName}" failed.` }]
+                : content,
+        details: raw?.details,
+        ...(raw?.structuredContent !== undefined
+            ? { structuredContent: raw.structuredContent }
+            : {}),
+        ...(isError ? { isError: true } : {}),
+    };
+}
+
+type ToolInfoWithOutputSchema = ToolInfo & { outputSchema?: TSchema };
+
+/** Build a subagent ToolDefinition proxy that executes via the active Lead ExtensionToolContext. */
+export function createForwardedToolDefinition(
+    tool: CallableTool,
+    info: ToolInfo | undefined,
+    getActiveToolContext: () => ExtensionToolContext | undefined,
+): ToolDefinition<TSchema, unknown> {
+    const candidateOutputSchema =
+        tool.outputSchema ?? (info as ToolInfoWithOutputSchema | undefined)?.outputSchema;
+    const outputSchema = isObjectSchema(candidateOutputSchema) ? candidateOutputSchema : undefined;
+
+    return {
+        name: tool.name,
+        label: tool.label || tool.name,
+        description: tool.description,
+        parameters: tool.parameters as TSchema,
+        ...(outputSchema !== undefined ? { outputSchema } : {}),
+        ...(tool.constrainedSampling !== undefined
+            ? { constrainedSampling: tool.constrainedSampling }
+            : {}),
+        ...(tool.prepareArguments ? { prepareArguments: tool.prepareArguments } : {}),
+        ...(tool.executionMode ? { executionMode: tool.executionMode } : {}),
+        ...(info?.promptGuidelines?.length ? { promptGuidelines: [...info.promptGuidelines] } : {}),
+        ...(info?.namespace ? { namespace: info.namespace } : {}),
+        ...(info?.annotations ? { annotations: { ...info.annotations } } : {}),
+        async execute(_toolCallId, params, signal, onUpdate) {
+            if (signal?.aborted) {
+                return {
+                    content: [{ type: "text", text: "Operation aborted" }],
+                    details: {},
+                    isError: true,
+                };
+            }
+            const activeCtx = getActiveToolContext();
+            if (!activeCtx) {
+                throw new Error(
+                    `Forwarded tool "${tool.name}" cannot run without an active coo delegation context.`,
+                );
+            }
+            const outcome = await activeCtx.executeTool(tool.name, params, {
+                signal,
+                onUpdate,
+            });
+            return toForwardedToolResult(tool.name, outcome);
+        },
+    };
+}
+
+/**
+ * Select active, callable non-builtin tools from the Lead session and wrap them
+ * as subagent proxy ToolDefinitions.
+ */
+export function createForwardedTools(
+    source: LeadToolsSource | undefined,
+    options: ForwardedToolFilterOptions = {},
+): Array<ToolDefinition<TSchema, unknown>> {
+    if (!source) return [];
+    const activeCtx = source.getActiveToolContext();
+    if (!activeCtx) return [];
+
+    const activeNames = new Set(source.getActiveTools());
+    const toolInfoByName = new Map(source.getAllTools().map((info) => [info.name, info]));
+    const excludeTools = options.excludeTools ?? [];
+    const seen = new Set<string>(options.existingToolNames ?? []);
+    const forwarded: Array<ToolDefinition<TSchema, unknown>> = [];
+
+    for (const tool of activeCtx.tools ?? []) {
+        if (!tool.name || !isObjectSchema(tool.parameters)) continue;
+        if (!activeNames.has(tool.name)) continue;
+        if (FORWARD_EXCLUDED_TOOLS.has(tool.name)) continue;
+        if (seen.has(tool.name)) continue;
+        if (excludeTools.some((entry) => matchesToolEntry(entry, tool.name))) continue;
+
+        seen.add(tool.name);
+        forwarded.push(
+            createForwardedToolDefinition(
+                tool,
+                toolInfoByName.get(tool.name),
+                source.getActiveToolContext,
+            ),
+        );
+    }
+    return forwarded;
+}
 
 export function verifierToolSetError(activeTools: string[]): string | undefined {
     if (
@@ -138,10 +292,17 @@ function trackSessionErrors(session: AgentSession): SessionErrorState {
     };
 }
 
-async function createSubagentSession(
+export async function createSubagentSession(
     config: PiHostConfig,
     definition: SubagentDefinition,
 ): Promise<AgentSession> {
+    const baseExtraTools = definition.extraTools ?? [];
+    const forwardedTools = createForwardedTools(config.leadTools, {
+        excludeTools: definition.excludeTools,
+        existingToolNames: baseExtraTools.map((tool) => tool.name),
+    });
+    const extraTools = [...baseExtraTools, ...forwardedTools];
+
     // Load disk settings so custom skill paths and compaction settings apply.
     // Compaction is enabled; overflow compaction is surfaced as a warning.
     const settingsManager = SettingsManager.create(config.cwd, getAgentDir(), {
@@ -160,7 +321,7 @@ async function createSubagentSession(
         appendSystemPromptOverride: () => [],
         extensionFactories: [
             (pi) => {
-                for (const tool of definition.extraTools ?? []) pi.registerTool(tool);
+                for (const tool of extraTools) pi.registerTool(tool);
                 pi.on("tool_result", async (event) => definition.onToolResult?.(event));
             },
         ],
@@ -447,7 +608,10 @@ async function createPiVerifier(
     };
 }
 
-export async function createPiHost(ctx: ExtensionContext): Promise<AgentHost> {
+export async function createPiHost(
+    ctx: ExtensionContext,
+    leadTools?: LeadToolsSource,
+): Promise<AgentHost> {
     const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
     const config: PiHostConfig = {
         cwd: ctx.cwd,
@@ -456,9 +620,11 @@ export async function createPiHost(ctx: ExtensionContext): Promise<AgentHost> {
         modelRuntime,
         projectTrusted: ctx.isProjectTrusted(),
         onWarning: (message) => {
-            if (ctx.hasUI) ctx.ui.notify(message, "warning");
+            const activeCtx = leadTools?.getActiveToolContext() ?? ctx;
+            if (activeCtx.hasUI) activeCtx.ui.notify(message, "warning");
             else console.warn(`[coo] ${message}`);
         },
+        leadTools,
     };
     return {
         createWorker: (options) => createPiWorker(config, options),

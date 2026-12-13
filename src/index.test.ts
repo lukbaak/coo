@@ -1,12 +1,34 @@
 import type {
     ExtensionAPI,
     ExtensionContext,
+    ExtensionToolContext,
     Theme,
     ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it, vi } from "vitest";
-import cooExtension, { renderCooToolResult, reportDelegationFailure, writeHeadlessActivity } from "./index.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentHost } from "./agent-host.ts";
 import type { CycleOutcome } from "./orchestrator.ts";
+import type { LeadToolsSource } from "./pi-host.ts";
+
+const { createPiHostMock } = vi.hoisted(() => ({
+    createPiHostMock: vi.fn<
+        (ctx: ExtensionContext, leadTools?: LeadToolsSource) => Promise<AgentHost>
+    >(),
+}));
+
+vi.mock("./pi-host.ts", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./pi-host.ts")>();
+    return {
+        ...actual,
+        createPiHost: (...args: Parameters<typeof actual.createPiHost>) => createPiHostMock(...args),
+    };
+});
+
+import cooExtension, { renderCooToolResult, reportDelegationFailure, writeHeadlessActivity } from "./index.ts";
+
+afterEach(() => {
+    createPiHostMock.mockReset();
+});
 
 describe("cooExtension", () => {
     it("keeps both coo tools active when the active tool list omits them", async () => {
@@ -65,6 +87,167 @@ describe("cooExtension", () => {
         });
         expect(tools.get("coo_start_task")?.renderResult).toBe(renderCooToolResult);
         expect(tools.get("coo_followup_task")?.renderResult).toBe(renderCooToolResult);
+        expect(tools.get("coo_start_task")?.reachesTools?.({})).toBe("all");
+        expect(tools.get("coo_followup_task")?.reachesTools?.({})).toBe("all");
+    });
+
+    it("updates and clears the active ExtensionToolContext across coo_start_task, coo_followup_task, and cleanup", async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        const tools = new Map<string, ToolDefinition<any, any, any>>();
+        const activeTools = ["read", "web_search", "coo_start_task", "coo_followup_task"];
+        const allTools = [{ name: "web_search" }, { name: "coo_start_task" }, { name: "coo_followup_task" }];
+        const pi = {
+            registerTool: (tool: ToolDefinition<any, any, any>) => {
+                tools.set(tool.name, tool);
+            },
+            on: (event: string, handler: (...args: unknown[]) => unknown) => {
+                handlers.set(event, handler);
+            },
+            getActiveTools: () => activeTools,
+            getAllTools: () => allTools,
+            setActiveTools: () => {},
+        } as unknown as ExtensionAPI;
+
+        cooExtension(pi);
+
+        const observedWorkerCtx: Array<ExtensionToolContext | undefined> = [];
+        const observedVerifierCtx: Array<ExtensionToolContext | undefined> = [];
+        let capturedLeadTools: LeadToolsSource | undefined;
+        let workerDisposed = false;
+
+        createPiHostMock.mockImplementation(async (_ctx, leadTools) => {
+            capturedLeadTools = leadTools;
+            return {
+                createWorker: async () => ({
+                    async prompt() {
+                        observedWorkerCtx.push(leadTools?.getActiveToolContext());
+                        return {
+                            text: "updated",
+                            actions: [{ kind: "write", path: "src/a.ts" }],
+                        };
+                    },
+                    dispose() {
+                        workerDisposed = true;
+                    },
+                }),
+                createVerifier: async () => ({
+                    async verify() {
+                        observedVerifierCtx.push(leadTools?.getActiveToolContext());
+                        return { summary: "clean" };
+                    },
+                    dispose() {},
+                }),
+            };
+        });
+
+        const startCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const followupCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+
+        const startTool = tools.get("coo_start_task")!;
+        const followupTool = tools.get("coo_followup_task")!;
+
+        await startTool.execute("call-1", { task: "Do task" }, undefined, undefined, startCtx);
+
+        expect(capturedLeadTools).toBeDefined();
+        expect(capturedLeadTools?.getActiveTools()).toEqual(activeTools);
+        expect(capturedLeadTools?.getAllTools()).toEqual(allTools);
+        expect(observedWorkerCtx).toEqual([startCtx]);
+        expect(observedVerifierCtx).toEqual([startCtx]);
+        // Cleared once coo_start_task returns.
+        expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
+
+        await followupTool.execute(
+            "call-2",
+            { followupInstructions: "Refine task" },
+            undefined,
+            undefined,
+            followupCtx,
+        );
+
+        expect(observedWorkerCtx).toEqual([startCtx, followupCtx]);
+        expect(observedVerifierCtx).toEqual([startCtx, followupCtx]);
+        // Cleared once coo_followup_task returns.
+        expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
+        expect(workerDisposed).toBe(false);
+
+        const agentSettled = handlers.get("agent_settled")!;
+        await agentSettled({}, { hasUI: false } as ExtensionContext);
+        expect(workerDisposed).toBe(true);
+        expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
+
+        await expect(
+            followupTool.execute(
+                "call-3",
+                { followupInstructions: "After settle" },
+                undefined,
+                undefined,
+                followupCtx,
+            ),
+        ).rejects.toThrow("No active Worker session. Call coo_start_task first.");
+    });
+
+    it("clears the active ExtensionToolContext when coo_followup_task aborts or throws", async () => {
+        const tools = new Map<string, ToolDefinition<any, any, any>>();
+        const pi = {
+            registerTool: (tool: ToolDefinition<any, any, any>) => {
+                tools.set(tool.name, tool);
+            },
+            on: () => {},
+            getActiveTools: () => ["read", "web_search"],
+            getAllTools: () => [{ name: "web_search" }],
+            setActiveTools: () => {},
+        } as unknown as ExtensionAPI;
+
+        cooExtension(pi);
+
+        let capturedLeadTools: LeadToolsSource | undefined;
+        let disposed = false;
+        let callCount = 0;
+
+        createPiHostMock.mockImplementation(async (_ctx, leadTools) => {
+            capturedLeadTools = leadTools;
+            return {
+                createWorker: async () => ({
+                    async prompt() {
+                        callCount += 1;
+                        if (callCount === 1) {
+                            return { text: "no changes", actions: [] };
+                        }
+                        throw new Error("Task aborted.");
+                    },
+                    dispose() {
+                        disposed = true;
+                    },
+                }),
+                createVerifier: async () => ({
+                    async verify() {
+                        return { summary: "clean" };
+                    },
+                    dispose() {},
+                }),
+            };
+        });
+
+        const startCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const followupCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const abortController = new AbortController();
+        abortController.abort();
+
+        await tools.get("coo_start_task")!.execute("call-1", { task: "Start" }, undefined, undefined, startCtx);
+        expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
+
+        await expect(
+            tools.get("coo_followup_task")!.execute(
+                "call-2",
+                { followupInstructions: "Aborted followup" },
+                abortController.signal,
+                undefined,
+                followupCtx,
+            ),
+        ).rejects.toThrow("coo_followup_task failed: Task aborted.");
+
+        expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
+        expect(disposed).toBe(true);
     });
 
     it("writes headless activity to stderr line by line", () => {
