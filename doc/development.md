@@ -24,6 +24,8 @@ Result conversion preserves `outcome.isError` even when Pi sets it without `outc
 
 The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Verifier reconstructs the actual changes from the workspace.
 
+Deduplication hashes bash command text to fixed-size SHA-256 keys including the command length so potentially huge commands are not copied into full-length Set keys, accepting negligible collision risk.
+
 ## Live activity operation keys
 
 Live activity derives a short deterministic SHA-256 key from Pi's `toolCallId` so tool start and finish lines can be correlated without maintaining state; the key stays live-activity-only rather than being added to the action journal or report because those contracts do not depend on Pi tool call IDs. Bash tool start lines include the complete command without truncation so live activity shows what is running; this accepts that commands may expose sensitive arguments in the activity stream.

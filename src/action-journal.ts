@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export type WorkerAction =
     | { kind: "write"; path: string }
     | { kind: "edit"; path: string }
@@ -39,9 +41,14 @@ export function formatActionJournal(actions: WorkerAction[]): string {
     ].join("\n\n");
 }
 
+function bashCommandKey(command: string): string {
+    const digest = createHash("sha256").update(command).digest("hex");
+    return `bash\0${command.length}\0${digest}`;
+}
+
 function actionKey(action: WorkerAction): string {
     return action.kind === "bash"
-        ? `bash\0${action.command}`
+        ? bashCommandKey(action.command)
         : `${action.kind}\0${action.path}`;
 }
 
