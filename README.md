@@ -4,8 +4,8 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 
 ## How it works
 
-- The Lead is the Pi session that loads `src/index.ts`. It owns the user conversation and final judgment, delegates work through `coo_start_task` and `coo_followup_task`, and re-inspects the workspace and other state after a delegation. Neither the Worker nor the Verifier sees the user conversation; each brief states the goal and any user-specific context or constraints without relying on chat history.
-- The Worker implements the task and follow-up requests. It keeps context across rounds; `coo_followup_task` sends a follow-up brief that replaces the active brief for verification. An initial round with no write/edit/bash actions is `no_changes`; once review starts, Worker replies always return to the Verifier until clean or the twenty-round cap.
+- The Lead is the Pi session that loads `src/index.ts`. It owns the user conversation and final judgment, delegates work through `coo_start_task` and `coo_continue_task`, and re-inspects the workspace and other state after a delegation. Neither the Worker nor the Verifier sees the user conversation; each brief states the goal and any user-specific context or constraints without relying on chat history.
+- The Worker implements the task and follow-up requests. It keeps context across rounds; `coo_continue_task` sends a follow-up brief that replaces the active brief for verification. An initial round with no write/edit/bash actions is `no_changes`; once review starts, Worker replies always return to the Verifier until clean or the twenty-round cap.
 - The Verifier independently reviews the Worker's result against the active brief and applicable project instructions. A cold pass receives the active brief, recorded actions, and the Worker's output; a warm pass receives that round's recorded actions and output. A clean verdict from a session that has not requested changes ends the loop; a clean verdict after changes triggers a clean-slate confirmation pass.
 - The Lead receives the current delegation's actions and either the Verifier's summary or pending change request, plus the Worker's output on `no_changes`, `max_rounds_reached`, or `verification_error`. The Lead decides whether the user's request is satisfied.
 - All three agents load skills and project context; the Worker and Verifier run with `noExtensions: true` (so extensions and MCP servers are not loaded per subagent), and active callable non-builtin Lead tools are forwarded to both Worker and Verifier through the Lead session's tool pipeline.
@@ -33,7 +33,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 
 ## Limits
 
-- Only one delegation can run at a time; concurrent `coo_start_task` or `coo_followup_task` calls fail. There are no coo slash commands.
+- Only one delegation can run at a time; concurrent `coo_start_task` or `coo_continue_task` calls fail. There are no coo slash commands.
 - A Verifier change request is an external review; the Worker may reject it with an explanation, which goes back to the Verifier for re-evaluation. At `max_rounds_reached`, the pending request has not been sent back to the Worker.
 - The journal records actions, not all effects. There is no baseline diff; pre-existing changes in touched files may be part of the review.
 - Live activity attaches UTC `HH:MM:SSZ` timestamps to Worker and Verifier tool start and completion events, includes tool completion durations, and logs full bash commands, which may contain sensitive arguments.

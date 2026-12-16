@@ -61,7 +61,7 @@ export interface SubagentDefinition {
 }
 
 const BASE_REQUIRED_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
-const SUBAGENT_DENY_TOOLS = ["coo_start_task", "coo_followup_task", "powershell"];
+const SUBAGENT_DENY_TOOLS = ["coo_start_task", "coo_continue_task", "powershell"];
 const WORKER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
 const VERIFIER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
 const VERIFIER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];

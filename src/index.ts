@@ -221,8 +221,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     });
 
     extensionApi.registerTool({
-        name: "coo_followup_task",
-        label: "Follow Up Task",
+        name: "coo_continue_task",
+        label: "Continue Task",
         description:
             "Send follow-up instructions to the current turn's active Worker and run a fresh Verifier pass (which sees only this brief, not earlier briefs).",
         promptSnippet: "Send follow-up instructions to the active Worker",
@@ -273,7 +273,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 };
             } catch (error) {
                 clearActiveTaskSession(extensionToolContext);
-                throw new Error(`coo_followup_task failed: ${errorText(error)}`, { cause: error });
+                throw new Error(`coo_continue_task failed: ${errorText(error)}`, { cause: error });
             } finally {
                 toolContextHandle.current = undefined;
                 delegationInFlight = false;
@@ -285,7 +285,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         clearActiveTaskSession();
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
-        for (const name of ["coo_start_task", "coo_followup_task"]) {
+        for (const name of ["coo_start_task", "coo_continue_task"]) {
             if (availableTools.has(name)) activeTools.add(name);
         }
         extensionApi.setActiveTools([...activeTools]);

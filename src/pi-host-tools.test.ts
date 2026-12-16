@@ -119,7 +119,7 @@ describe("verifierToolSetErrorMessage", () => {
     });
 
     it("rejects denied tools", () => {
-        for (const tool of ["powershell", "coo_start_task", "coo_followup_task"]) {
+        for (const tool of ["powershell", "coo_start_task", "coo_continue_task"]) {
             expect(verifierToolSetErrorMessage([...VERIFIER_TOOLS, tool])).toBe(TOOL_SET_ERROR_MESSAGE);
         }
     });
@@ -137,7 +137,7 @@ describe("createForwardedTools", () => {
             makeCallableTool("ls"),
             makeCallableTool("powershell"),
             makeCallableTool("coo_start_task"),
-            makeCallableTool("coo_followup_task"),
+            makeCallableTool("coo_continue_task"),
             makeCallableTool("submit_verdict"),
             makeCallableTool("web_search", { label: "Web Search" }),
             makeCallableTool("web_fetch", { label: "Web Fetch" }),
@@ -159,7 +159,7 @@ describe("createForwardedTools", () => {
                 "ls",
                 "powershell",
                 "coo_start_task",
-                "coo_followup_task",
+                "coo_continue_task",
                 "submit_verdict",
                 "web_search",
                 "web_fetch",
@@ -487,7 +487,7 @@ describe("createSubagentSession tool forwarding integration", () => {
                 "find",
                 "ls",
                 "coo_start_task",
-                "coo_followup_task",
+                "coo_continue_task",
                 "web_search",
                 "web_fetch",
             ],
@@ -519,12 +519,12 @@ describe("createSubagentSession tool forwarding integration", () => {
         const workerSession = await createSubagentSession(hostConfig, {
             label: "Worker",
             systemPrompt: WORKER_SYSTEM_PROMPT,
-            excludeTools: ["coo_start_task", "coo_followup_task", "powershell", "submit_verdict"],
+            excludeTools: ["coo_start_task", "coo_continue_task", "powershell", "submit_verdict"],
         });
         const verifierSession = await createSubagentSession(hostConfig, {
             label: "Verifier",
             systemPrompt: VERIFIER_SYSTEM_PROMPT,
-            excludeTools: ["coo_start_task", "coo_followup_task", "powershell"],
+            excludeTools: ["coo_start_task", "coo_continue_task", "powershell"],
             extraTools: [submitVerdictTool],
         });
 
@@ -544,7 +544,7 @@ describe("createSubagentSession tool forwarding integration", () => {
                 ]),
             );
             expect(workerTools).not.toContain("coo_start_task");
-            expect(workerTools).not.toContain("coo_followup_task");
+            expect(workerTools).not.toContain("coo_continue_task");
             expect(workerTools).not.toContain("powershell");
             expect(workerTools).not.toContain("submit_verdict");
 
@@ -552,7 +552,7 @@ describe("createSubagentSession tool forwarding integration", () => {
             expect(verifierToolSetErrorMessage(verifierTools)).toBeUndefined();
             expect(verifierTools).toEqual(expect.arrayContaining(["web_search", "web_fetch", "submit_verdict"]));
             expect(verifierTools).not.toContain("coo_start_task");
-            expect(verifierTools).not.toContain("coo_followup_task");
+            expect(verifierTools).not.toContain("coo_continue_task");
             expect(verifierTools).not.toContain("powershell");
 
             expect(workerSession.resourceLoader.getExtensions().extensions).toHaveLength(1);
