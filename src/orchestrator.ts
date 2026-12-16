@@ -1,10 +1,3 @@
-/**
- * Deterministic orchestration for the Worker <-> Verifier loop and the
- * Lead task/follow-up entry points.
- *
- * Initial no-change detection is based on the Worker's recorded actions.
- */
-
 import {
     dedupeActions,
     formatActionJournal,
@@ -24,41 +17,26 @@ const DEFAULT_MAX_ROUNDS = 20;
 export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "verification_error";
 
 export interface ActiveTaskSession {
-    /** The active brief supplied by the Lead for the current delegation. */
     currentTask: string;
-    /** Write/edit/bash actions from the current delegation; reset per inner loop. */
     journal: WorkerAction[];
     worker: WorkerAgent;
-    /** Follow-up calls in this warm task, for status display only. */
     followupCount: number;
-    /** Whether any Verifier pass has already completed for this warm task. */
     hasReviewed?: boolean;
-    /** Verification warnings from the current delegation. */
     warnings: string[];
-    /** Active status sink for the current delegation; bound by runInnerWorkerVerifierLoop. */
     onStatus?: (message: string) => void;
-    /** Active activity sink for the current delegation; bound by runInnerWorkerVerifierLoop. */
     onActivity?: (message: string) => void;
-    /** Host verifier factory, captured for this task. */
     createVerifier: VerifierFactory;
 }
 
-/** Result of one coo delegation loop, consumed by the Lead report and tool details. */
 export interface CycleOutcome {
     status: CycleStatus;
     rounds: number;
     freshPasses: number;
-    /** Deduplicated actions from this loop, shown to the Lead. */
     actions: WorkerAction[];
-    /** Latest Worker output. */
     workerOutput: string;
-    /** Latest Verifier summary. */
     verifierSummary: string;
-    /** Latest Verifier change request, if the Worker has not resolved it. */
     changeRequest?: string;
-    /** Verification warnings from this loop. */
     warnings: string[];
-    /** Set when status is worker_error or verification_error. */
     error?: string;
 }
 
@@ -344,10 +322,6 @@ export async function runInnerWorkerVerifierLoop(
                 );
             }
 
-            // A clean verdict from a verifier session that has never requested
-            // changes ends the loop. Once this session has requested changes,
-            // a clean verdict triggers a fresh session; that new session can
-            // request changes and trigger another fresh pass in turn.
             if (verifierRequestedChanges) {
                 freshPasses += 1;
                 emitPhase(

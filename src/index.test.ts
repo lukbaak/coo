@@ -153,7 +153,6 @@ describe("cooExtension", () => {
         expect(capturedLeadTools?.getAllTools()).toEqual(allTools);
         expect(observedWorkerCtx).toEqual([startCtx]);
         expect(observedVerifierCtx).toEqual([startCtx]);
-        // Cleared once coo_start_task returns.
         expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
 
         await followupTool.execute(
@@ -166,7 +165,6 @@ describe("cooExtension", () => {
 
         expect(observedWorkerCtx).toEqual([startCtx, followupCtx]);
         expect(observedVerifierCtx).toEqual([startCtx, followupCtx]);
-        // Cleared once coo_followup_task returns.
         expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
         expect(workerDisposed).toBe(false);
 

@@ -555,7 +555,6 @@ describe("createSubagentSession tool forwarding integration", () => {
             expect(verifierTools).not.toContain("coo_followup_task");
             expect(verifierTools).not.toContain("powershell");
 
-            // Confirm noExtensions: true stayed intact (only the single inline factory is loaded).
             expect(workerSession.resourceLoader.getExtensions().extensions).toHaveLength(1);
             expect(verifierSession.resourceLoader.getExtensions().extensions).toHaveLength(1);
 
@@ -577,7 +576,6 @@ describe("createSubagentSession tool forwarding integration", () => {
                 isError: true,
             });
 
-            // Simulate coo_followup_task updating the active context for the warm Worker.
             activeCtxRef.current = followupCtx;
             const followupSearchResult = await workerSearch!.execute("w-2", { query: "follow up" });
             expect(followupSearchResult).toEqual({

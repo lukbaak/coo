@@ -1,11 +1,3 @@
-/**
- * Minimal record of the worker's state-changing tool actions.
- *
- * The journal deliberately keeps only pointers: write/edit paths and bash
- * commands with exit status. The Verifier reconstructs the actual changes from the
- * current workspace.
- */
-
 export type WorkerAction =
     | { kind: "write"; path: string }
     | { kind: "edit"; path: string }
@@ -30,11 +22,6 @@ function actionKey(action: WorkerAction): string {
         : `${action.kind}\0${action.path}`;
 }
 
-/**
- * Keep only the latest occurrence of each action, preserving the order of
- * those latest occurrences. Write and edit are distinct actions; bash commands
- * are keyed by the command text.
- */
 export function dedupeActions(actions: WorkerAction[]): WorkerAction[] {
     const seen = new Set<string>();
     const kept: WorkerAction[] = [];

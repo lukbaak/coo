@@ -29,6 +29,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 - `prompts/*.txt`: editable prompt sources; `src/prompts.generated.ts` is generated and re-exported by `src/prompts.ts`.
 - `src/report.ts`: host-neutral Lead-facing result formatting.
 - `scripts/generate-prompts.mjs`: embeds `prompts/*.txt` into `src/prompts.generated.ts`.
+- `doc/development.md`: design decisions, trade-offs, and context that naming and code cannot express.
 
 ## Limits
 

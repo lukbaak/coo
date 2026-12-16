@@ -1,7 +1,3 @@
-/**
- * Host-neutral Lead-facing report for a completed coo cycle.
- */
-
 import { formatActionJournal } from "./action-journal.ts";
 import type { CycleOutcome } from "./orchestrator.ts";
 
@@ -34,7 +30,6 @@ export function toToolDetails(outcome: CycleOutcome) {
     };
 }
 
-/** Render the Markdown returned to the Lead by coo_start_task or coo_followup_task. */
 export function formatOutcomeForLead(outcome: CycleOutcome): string {
     const sections = [
         [

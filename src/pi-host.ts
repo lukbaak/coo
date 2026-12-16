@@ -1,15 +1,3 @@
-/**
- * Pi host adapter for the Worker and Verifier sessions.
- *
- * Both are separate in-process Pi sessions with their own context, settings and
- * session manager. Both children disable extensions (`noExtensions: true`),
- * keeping them out of the shared cwd extension cache and avoiding duplicate
- * MCP/extension connections. Inline factories register the Verifier's
- * submit_verdict tool and proxy wrappers for active non-builtin Lead tools,
- * which execute through the active Lead call's ExtensionToolContext.executeTool().
- * Skills and AGENTS.md/CLAUDE.md stay enabled for both agents.
- */
-
 import {
     createAgentSession,
     DefaultResourceLoader,
@@ -56,10 +44,8 @@ export interface PiHostConfig {
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
     modelRuntime: ModelRuntime;
-    /** Mirrors the Lead session's project trust so project settings and skills load. */
     projectTrusted: boolean;
     onWarning: (message: string) => void;
-    /** Optional Lead tool bridge used to forward active non-builtin tools into subagents. */
     leadTools?: LeadToolsSource;
 }
 
@@ -98,30 +84,21 @@ function isObjectSchema(value: unknown): value is TSchema {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Convert a nested Lead tool outcome into a subagent AgentToolResult.
- *
- * Preserves error status (even when Pi's runToolCall sets outcome.isError
- * without setting outcome.result.isError), content, details, and
- * structuredContent. Deliberately omits usage (already accounted on the Lead's
- * parent coo tool result by NestedToolCallRunner) and terminate (so forwarded
- * tools cannot short-circuit Worker/Verifier turns).
- */
 export function toForwardedToolResult(
     toolName: string,
     outcome: ToolCallOutcome,
 ): AgentToolResult<unknown> {
-    const raw = outcome.result;
-    const content = Array.isArray(raw?.content) ? raw.content : [];
+    const result = outcome.result;
+    const content = Array.isArray(result?.content) ? result.content : [];
     const isError = outcome.isError === true;
     return {
         content:
             isError && content.length === 0
                 ? [{ type: "text", text: `Tool "${toolName}" failed.` }]
                 : content,
-        details: raw?.details,
-        ...(raw?.structuredContent !== undefined
-            ? { structuredContent: raw.structuredContent }
+        details: result?.details,
+        ...(result?.structuredContent !== undefined
+            ? { structuredContent: result.structuredContent }
             : {}),
         ...(isError ? { isError: true } : {}),
     };
@@ -129,7 +106,6 @@ export function toForwardedToolResult(
 
 type ToolInfoWithOutputSchema = ToolInfo & { outputSchema?: TSchema };
 
-/** Build a subagent ToolDefinition proxy that executes via the active Lead ExtensionToolContext. */
 export function createForwardedToolDefinition(
     tool: CallableTool,
     info: ToolInfo | undefined,
@@ -176,10 +152,6 @@ export function createForwardedToolDefinition(
     };
 }
 
-/**
- * Select active, callable non-builtin tools from the Lead session and wrap them
- * as subagent proxy ToolDefinitions.
- */
 export function createForwardedTools(
     source: LeadToolsSource | undefined,
     options: ForwardedToolFilterOptions = {},
@@ -230,9 +202,7 @@ function errorText(error: unknown): string {
 async function promptWithAbort(session: AgentSession, text: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw new Error("Task aborted.");
     const onAbort = () => {
-        void session.abort().catch(() => {
-            // The session may already have settled; the prompt call reports the outcome.
-        });
+        void session.abort().catch(() => {});
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
@@ -242,18 +212,14 @@ async function promptWithAbort(session: AgentSession, text: string, signal?: Abo
     }
 }
 
-interface SessionErrorState {
+interface SessionTurnState {
     clear(): void;
-    get(): string | undefined;
+    getError(): string | undefined;
     lastAssistantText(): string;
     sawAssistantTurn(): boolean;
 }
 
-/**
- * Record the last assistant turn's outcome. Pi resolves prompt() after an
- * error, so callers check this state after each prompt.
- */
-function trackSessionErrors(session: AgentSession): SessionErrorState {
+function trackSessionTurnState(session: AgentSession): SessionTurnState {
     let lastError: string | undefined;
     let lastText = "";
     let sawTurn = false;
@@ -280,7 +246,7 @@ function trackSessionErrors(session: AgentSession): SessionErrorState {
             lastText = "";
             sawTurn = false;
         },
-        get() {
+        getError() {
             return lastError;
         },
         lastAssistantText() {
@@ -303,8 +269,6 @@ export async function createSubagentSession(
     });
     const extraTools = [...baseExtraTools, ...forwardedTools];
 
-    // Load disk settings so custom skill paths and compaction settings apply.
-    // Compaction is enabled; overflow compaction is surfaced as a warning.
     const settingsManager = SettingsManager.create(config.cwd, getAgentDir(), {
         projectTrusted: config.projectTrusted,
     });
@@ -476,26 +440,24 @@ async function createPiWorker(
         session.dispose();
         throw new Error("Worker session did not activate the expected implementation tool set.");
     }
-    const sessionErrors = trackSessionErrors(session);
+    const sessionTurnState = trackSessionTurnState(session);
 
     return {
         async prompt(text, signal) {
             actionState.current = [];
-            sessionErrors.clear();
+            sessionTurnState.clear();
             try {
                 await promptWithAbort(session, text, signal);
                 if (signal?.aborted) throw new Error("Task aborted.");
-                const failure = sessionErrors.get();
+                const failure = sessionTurnState.getError();
                 if (failure) {
-                    // A failed prompt has no authoritative handoff summary;
-                    // omit partial current-run text and let the Lead inspect.
                     return {
                         text: "",
                         actions: [...actionState.current],
                         error: failure,
                     };
                 }
-                if (!sessionErrors.sawAssistantTurn()) {
+                if (!sessionTurnState.sawAssistantTurn()) {
                     return {
                         text: "",
                         actions: [...actionState.current],
@@ -503,7 +465,7 @@ async function createPiWorker(
                     };
                 }
                 return {
-                    text: sessionErrors.lastAssistantText(),
+                    text: sessionTurnState.lastAssistantText(),
                     actions: [...actionState.current],
                 };
             } catch (error) {
@@ -563,7 +525,7 @@ async function createPiVerifier(
     config: PiHostConfig,
     agentOptions: HostAgentOptions = {},
 ): Promise<VerifierAgent> {
-    let captured: VerifierReport | undefined;
+    let capturedVerdict: VerifierReport | undefined;
     let disposed = false;
 
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
@@ -574,14 +536,10 @@ async function createPiVerifier(
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         async execute(_toolCallId, params: VerdictParams) {
-            // A later call replaces an earlier batched/premature verdict; only
-            // the final report from this verification pass is returned.
-            captured = toVerifierReport(params);
+            capturedVerdict = toVerifierReport(params);
             return {
                 content: [{ type: "text", text: "Verification report recorded." }],
-                details: captured,
-                // A valid verdict ends the current turn; the session remains warm
-                // for the next verification pass.
+                details: capturedVerdict,
                 terminate: true,
             };
         },
@@ -602,33 +560,33 @@ async function createPiVerifier(
         session.dispose();
         throw new Error(toolSetError);
     }
-    const sessionErrors = trackSessionErrors(session);
+    const sessionTurnState = trackSessionTurnState(session);
     session.subscribe((event) => {
-        if (event.type === "turn_start") captured = undefined;
+        if (event.type === "turn_start") capturedVerdict = undefined;
     });
 
     return {
         async verify(promptText, signal) {
-            captured = undefined;
-            sessionErrors.clear();
+            capturedVerdict = undefined;
+            sessionTurnState.clear();
             await promptWithAbort(session, promptText, signal);
             if (signal?.aborted) throw new Error("Task aborted.");
-            const firstFailure = sessionErrors.get();
+            const firstFailure = sessionTurnState.getError();
             if (firstFailure) throw new Error(`Verifier run failed: ${firstFailure}`);
-            if (!sessionErrors.sawAssistantTurn()) {
+            if (!sessionTurnState.sawAssistantTurn()) {
                 throw new Error("Verifier run completed without an assistant turn.");
             }
-            if (!captured) {
-                sessionErrors.clear();
+            if (!capturedVerdict) {
+                sessionTurnState.clear();
                 await promptWithAbort(session, VERDICT_RECOVERY_PROMPT, signal);
                 if (signal?.aborted) throw new Error("Task aborted.");
-                const recoveryFailure = sessionErrors.get();
+                const recoveryFailure = sessionTurnState.getError();
                 if (recoveryFailure) throw new Error(`Verifier run failed: ${recoveryFailure}`);
-                if (!sessionErrors.sawAssistantTurn()) {
+                if (!sessionTurnState.sawAssistantTurn()) {
                     throw new Error("Verifier recovery completed without an assistant turn.");
                 }
             }
-            return captured ?? fallbackVerifierReport();
+            return capturedVerdict ?? fallbackVerifierReport();
         },
         dispose() {
             if (disposed) return;
