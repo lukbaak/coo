@@ -36,7 +36,7 @@ A sequential three-agent workflow for Pi: a Lead that does not change applicatio
 - Only one delegation can run at a time; concurrent `coo_start_task` or `coo_continue_task` calls fail. There are no coo slash commands.
 - A Verifier change request is an external review; the Worker may reject it with an explanation, which goes back to the Verifier for re-evaluation. At `max_rounds_reached`, the pending request has not been sent back to the Worker.
 - The journal records actions, not all effects. There is no baseline diff; pre-existing changes in touched files may be part of the review.
-- Live activity prefixes Worker and Verifier tool start and completion events with UTC `HH:MM:SSZ` timestamps, includes tool completion durations, and appends a short operation key derived from the tool call ID so start and completion lines can be correlated.
+- Live activity prefixes Worker and Verifier tool start and completion events with local `HH:MM:SS` timestamps, places a short operation key derived from the tool call ID between the timestamp and agent name so start and completion lines can be correlated, includes tool completion durations, and logs full bash commands on tool start; commands may contain sensitive arguments.
 - Worker and Verifier sessions use a fresh `ModelRuntime` for their own model calls; runtime-only provider registrations or API keys applied to the Lead session are not inherited, though forwarded Lead tools still run in the Lead session's context.
 - The Verifier must call `submit_verdict` with `verdict` and a non-empty `report`; a missing verdict is retried once. Worker and Verifier failures preserve the current actions and notify the user.
 
