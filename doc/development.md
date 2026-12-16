@@ -4,6 +4,10 @@
 
 Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Verifier reviews workspace state without Worker history or superseded briefs.
 
+## Agent boundaries
+
+The Lead and Verifier are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch files are gitignored and excluded from repository state so temporary checks do not count as changes, while the Worker alone changes state, with Lead-initiated changes routed through the coo tools and git history left to the user.
+
 ## Host-neutral orchestration
 
 The orchestration loop, host contracts, and report stay host-neutral so another runtime adapter such as a DSH adapter can implement the same contract without coupling the loop to Pi.
@@ -44,7 +48,7 @@ Pi resolves `prompt()` after an error, so callers inspect tracked assistant `tur
 
 ## Verifier verdict and session lifecycle
 
-A later `submit_verdict` call replaces an earlier batched or premature verdict; only the final report from the verification pass is returned. A valid verdict ends the current turn while keeping the Verifier session warm for the next pass so review context stays available. A clean verdict from a Verifier session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Verifier session so prior review context cannot mask defects in the new pass.
+A later `submit_verdict` call replaces an earlier batched or premature verdict; only the final report from the verification pass is returned. A missing `submit_verdict` call triggers one recovery prompt so a Verifier that omitted the call can still deliver a structured review; a second miss is treated as a verification failure to avoid retrying indefinitely. A valid verdict ends the current turn while keeping the Verifier session warm for the next pass so review context stays available. A clean verdict from a Verifier session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Verifier session so prior review context cannot mask defects in the new pass.
 
 ## Worker and task lifecycle
 
