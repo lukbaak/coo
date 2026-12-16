@@ -1,5 +1,6 @@
-# Custom
-.local/
-/.agents/tmp/coo/
-/.tmp/
+# Node.js
 /node_modules/
+
+# Miscellaneous
+.agents/
+.tmp/
