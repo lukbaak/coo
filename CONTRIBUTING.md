@@ -3,7 +3,7 @@
 ## Requirements
 
 - Node.js >= 22.19.
-- Pi >= 1.7.0.
+- Pi >= 1.9.0.
 - pnpm 12.25.1, pinned in `package.json` via `packageManager`.
 
 ## Setup

@@ -4,7 +4,7 @@ A sequential three-agent workflow extension for [pi](https://pi.dev): a Lead tha
 
 ## Install
 
-Requires Pi >= 1.7.0 and Node >= 22.19.
+Requires Pi >= 1.9.0 and Node >= 22.19.
 
 ```sh
 # from GitHub
