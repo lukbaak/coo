@@ -46,6 +46,15 @@ export function reportDelegationFailure(
 
 type ToolRenderContext = Parameters<NonNullable<ToolDefinition["renderResult"]>>[3];
 
+interface ToolContextHandle {
+    current: ExtensionToolContext | undefined;
+}
+
+interface ActiveDelegation {
+    taskSession: ActiveTaskSession;
+    toolContextHandle: ToolContextHandle;
+}
+
 export function renderCooToolResult(
     result: AgentToolResult<unknown>,
     options: ToolRenderResultOptions,
@@ -106,8 +115,7 @@ export function renderCooToolResult(
 }
 
 export default function cooExtension(extensionApi: ExtensionAPI): void {
-    let activeTaskSession: ActiveTaskSession | null = null;
-    let activeToolContextHandle: { current: ExtensionToolContext | undefined } | null = null;
+    let activeDelegation: ActiveDelegation | null = null;
     let delegationInFlight = false;
 
     function setStatus(extensionContext: ExtensionContext, text: string | undefined): void {
@@ -120,15 +128,13 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         else setStatus(extensionContext, "coo: awaiting Lead sign-off");
     }
 
-    function clearActiveTaskSession(extensionContext?: ExtensionContext): void {
-        const taskSession = activeTaskSession;
-        const toolContextHandle = activeToolContextHandle;
-        activeTaskSession = null;
-        activeToolContextHandle = null;
-        if (toolContextHandle) toolContextHandle.current = undefined;
-        if (taskSession) {
+    function clearActiveDelegation(extensionContext?: ExtensionContext): void {
+        const delegation = activeDelegation;
+        activeDelegation = null;
+        if (delegation) {
+            delegation.toolContextHandle.current = undefined;
             try {
-                taskSession.worker.dispose();
+                delegation.taskSession.worker.dispose();
             } catch {
             }
         }
@@ -184,29 +190,28 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
             delegationInFlight = true;
-            const existingTaskSession = activeTaskSession;
-            const existingToolContextHandle = activeToolContextHandle;
-            let delegationToolContextHandle: { current: ExtensionToolContext | undefined } | undefined;
+            const existingDelegation = activeDelegation;
+            let delegationToolContextHandle: ToolContextHandle | undefined;
             try {
                 let outcome: DelegationOutcome;
-                if (existingTaskSession && existingToolContextHandle) {
-                    delegationToolContextHandle = existingToolContextHandle;
-                    existingToolContextHandle.current = extensionToolContext;
+                if (existingDelegation) {
+                    delegationToolContextHandle = existingDelegation.toolContextHandle;
+                    existingDelegation.toolContextHandle.current = extensionToolContext;
                     const { onStatus, onActivity } = createDelegationCallbacks(
                         extensionToolContext,
-                        `coo (followup ${existingTaskSession.followupCount + 1})`,
+                        `coo (followup ${existingDelegation.taskSession.followupCount + 1})`,
                         onUpdate,
                     );
                     outcome = await followupTaskSession(
-                        existingTaskSession,
+                        existingDelegation.taskSession,
                         parameters.task,
                         signal,
                         onStatus,
                         onActivity,
                     );
                 } else {
-                    clearActiveTaskSession(extensionToolContext);
-                    const toolContextHandle: { current: ExtensionToolContext | undefined } = {
+                    clearActiveDelegation(extensionToolContext);
+                    const toolContextHandle: ToolContextHandle = {
                         current: extensionToolContext,
                     };
                     delegationToolContextHandle = toolContextHandle;
@@ -225,8 +230,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                         onStatus,
                         onActivity,
                     );
-                    activeTaskSession = taskSession;
-                    activeToolContextHandle = toolContextHandle;
+                    activeDelegation = { taskSession, toolContextHandle };
                     outcome = newOutcome;
                 }
                 reportDelegationFailure(extensionToolContext, outcome);
@@ -236,7 +240,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                     details: toToolDetails(outcome),
                 };
             } catch (error) {
-                clearActiveTaskSession(extensionToolContext);
+                clearActiveDelegation(extensionToolContext);
                 throw new Error(`coo_delegate failed: ${errorText(error)}`, { cause: error });
             } finally {
                 if (delegationToolContextHandle) delegationToolContextHandle.current = undefined;
@@ -246,7 +250,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     });
 
     extensionApi.on("session_start", async (_event, extensionContext) => {
-        clearActiveTaskSession();
+        clearActiveDelegation();
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
         if (availableTools.has("coo_delegate")) activeTools.add("coo_delegate");
@@ -259,16 +263,16 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     });
 
     extensionApi.on("agent_settled", async (_event, extensionContext) => {
-        clearActiveTaskSession();
+        clearActiveDelegation();
         setStatus(extensionContext, "coo: lead");
     });
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {
-        clearActiveTaskSession();
+        clearActiveDelegation();
         setStatus(extensionContext, "coo: lead");
     });
 
     extensionApi.on("session_shutdown", async () => {
-        clearActiveTaskSession();
+        clearActiveDelegation();
     });
 }
