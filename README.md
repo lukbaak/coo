@@ -21,26 +21,26 @@ Restart Pi or run `/reload` after installing.
 
 ## Usage
 
-Talk to the Lead normally; the Lead handles read-only requests itself and delegates state changes through `coo_start_task` and `coo_continue_task`. Neither the Worker nor the Verifier sees the user conversation. There are no coo slash commands.
+Talk to the Lead normally; the Lead handles read-only requests itself and delegates state changes through `coo_delegate`. Neither the Worker nor the Verifier sees the user conversation, and each new Lead turn starts a fresh Worker. There are no coo slash commands.
 
 When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, the Lead surfaces notable choices and alternatives so you can request follow-up changes.
 
 ## How it works
 
 - The Lead owns the user conversation and final judgment and re-inspects the workspace and other state after each delegation.
-- The Worker implements the task and follow-up requests and keeps context across rounds. `coo_continue_task` sends a follow-up brief that replaces the active brief; an initial round with no write, edit, or bash actions is `no_changes`, and when multiple reasonable options exist, the Worker implements the best fit for the task and codebase and records the chosen option and alternatives in its latest response.
+- The Worker implements the task and follow-up requests and keeps context across rounds within a Lead turn. Follow-up `coo_delegate` calls in the same turn reuse that Worker and replace the active brief; an initial round with no write, edit, or bash actions is `no_changes`, and when multiple reasonable options exist, the Worker implements the best fit for the task and codebase and records the chosen option and alternatives in its latest response.
 - The Verifier independently reviews the Worker's result against the active brief and applicable project instructions, then requests fixes or returns a clean verdict. A clean verdict after changes triggers a clean-slate confirmation pass; the Verifier accepts sound choices among reasonable options and carries notable choices, alternatives, and other observations into its clean report for the Lead.
 - All three agents load skills and project context. Worker and Verifier sessions do not load extensions or MCP servers, while active Lead tools are forwarded to them.
 
 ## Boundaries
 
-- The Lead and Verifier do not change application, repository, or system state; only the Worker changes state, and all Lead state changes go through the coo tools.
+- The Lead and Verifier do not change application, repository, or system state; only the Worker changes state, and all Lead state changes go through `coo_delegate`.
 - This boundary is prompt-enforced, not a sandbox. Lead and Verifier scratch checks stay under `.agents/tmp/coo/lead/` and `.agents/tmp/coo/verifier/`; the Worker uses `.agents/tmp/coo/worker/` for temporary files.
 - The Worker may use git when the task requires it; the user owns the repository and its history.
 
 ## Limits
 
-- Only one delegation can run at a time; concurrent `coo_start_task` or `coo_continue_task` calls fail.
+- Only one delegation can run at a time; concurrent `coo_delegate` calls fail.
 - The Worker/Verifier loop is capped at twenty rounds. A Verifier change request is an external review that the Worker may reject with an explanation, which returns to the Verifier for re-evaluation; at `max_rounds_reached`, the pending change request has not been sent back to the Worker.
 - The action journal records actions, not all effects; there is no baseline diff, so pre-existing changes in touched files may be part of the review, and it stores no file contents or outputs.
 - Live activity prefixes Worker and Verifier tool events with local `HH:MM:SS` timestamps and short operation keys, logs full bash commands on tool start (which may contain sensitive arguments), includes completion durations, and emits context-usage updates formatted as `<percent>/<max tokens>` when usage changes.

@@ -159,18 +159,18 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     }
 
     extensionApi.registerTool({
-        name: "coo_start_task",
-        label: "Start Task",
+        name: "coo_delegate",
+        label: "Delegate Task",
         description:
-            "Delegate a state-changing task to a fresh Worker (replacing any active Worker) and run a Verifier pass.",
-        promptSnippet: "Delegate a state-changing task to a fresh Worker",
+            "Delegate a state-changing task or follow-up and run a Verifier pass. The first call starts a Worker; later calls before you reply to the user reuse it. After you reply, the next call starts a fresh Worker. The Verifier sees only this brief, not earlier briefs.",
+        promptSnippet: "Delegate a state-changing task or follow-up to the Worker",
         executionMode: "sequential",
         reachesTools: () => "all",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 task: Type.String({
-                    description: "Task brief for the Worker.",
+                    description: "Task or follow-up brief for the Worker.",
                 }),
             },
             { additionalProperties: false },
@@ -184,26 +184,51 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
             delegationInFlight = true;
-            const toolContextHandle: { current: ExtensionToolContext | undefined } = { current: extensionToolContext };
+            const existingTaskSession = activeTaskSession;
+            const existingToolContextHandle = activeToolContextHandle;
+            let delegationToolContextHandle: { current: ExtensionToolContext | undefined } | undefined;
             try {
-                clearActiveTaskSession(extensionToolContext);
-                const { onStatus, onActivity } = createDelegationCallbacks(extensionToolContext, "coo", onUpdate);
-                const agentHost = await createPiHost(extensionToolContext, {
-                    getActiveTools: () => extensionApi.getActiveTools(),
-                    getAllTools: () => extensionApi.getAllTools(),
-                    getActiveToolContext: () => toolContextHandle.current,
-                });
-                const { taskSession, outcome } = await startNewTaskSession(
-                    agentHost,
-                    {
-                        task: parameters.task,
-                    },
-                    signal,
-                    onStatus,
-                    onActivity,
-                );
-                activeTaskSession = taskSession;
-                activeToolContextHandle = toolContextHandle;
+                let outcome: DelegationOutcome;
+                if (existingTaskSession && existingToolContextHandle) {
+                    delegationToolContextHandle = existingToolContextHandle;
+                    existingToolContextHandle.current = extensionToolContext;
+                    const { onStatus, onActivity } = createDelegationCallbacks(
+                        extensionToolContext,
+                        `coo (followup ${existingTaskSession.followupCount + 1})`,
+                        onUpdate,
+                    );
+                    outcome = await followupTaskSession(
+                        existingTaskSession,
+                        parameters.task,
+                        signal,
+                        onStatus,
+                        onActivity,
+                    );
+                } else {
+                    clearActiveTaskSession(extensionToolContext);
+                    const toolContextHandle: { current: ExtensionToolContext | undefined } = {
+                        current: extensionToolContext,
+                    };
+                    delegationToolContextHandle = toolContextHandle;
+                    const { onStatus, onActivity } = createDelegationCallbacks(extensionToolContext, "coo", onUpdate);
+                    const agentHost = await createPiHost(extensionToolContext, {
+                        getActiveTools: () => extensionApi.getActiveTools(),
+                        getAllTools: () => extensionApi.getAllTools(),
+                        getActiveToolContext: () => toolContextHandle.current,
+                    });
+                    const { taskSession, outcome: newOutcome } = await startNewTaskSession(
+                        agentHost,
+                        {
+                            task: parameters.task,
+                        },
+                        signal,
+                        onStatus,
+                        onActivity,
+                    );
+                    activeTaskSession = taskSession;
+                    activeToolContextHandle = toolContextHandle;
+                    outcome = newOutcome;
+                }
                 reportDelegationFailure(extensionToolContext, outcome);
                 setOutcomeStatus(extensionToolContext, outcome);
                 return {
@@ -212,70 +237,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 };
             } catch (error) {
                 clearActiveTaskSession(extensionToolContext);
-                throw new Error(`coo_start_task failed: ${errorText(error)}`, { cause: error });
+                throw new Error(`coo_delegate failed: ${errorText(error)}`, { cause: error });
             } finally {
-                toolContextHandle.current = undefined;
-                delegationInFlight = false;
-            }
-        },
-    });
-
-    extensionApi.registerTool({
-        name: "coo_continue_task",
-        label: "Continue Task",
-        description:
-            "Send follow-up instructions to the current turn's active Worker and run a fresh Verifier pass (which sees only this brief, not earlier briefs).",
-        promptSnippet: "Send follow-up instructions to the active Worker",
-        executionMode: "sequential",
-        reachesTools: () => "all",
-        constrainedSampling: { type: "json_schema", strict: "prefer" },
-        parameters: Type.Object(
-            {
-                followupInstructions: Type.String({
-                    description: "Follow-up brief for the active Worker.",
-                }),
-            },
-            { additionalProperties: false },
-        ),
-        renderResult: renderCooToolResult,
-        async execute(_toolCallId, parameters, signal, onUpdate, extensionToolContext) {
-            if (!parameters.followupInstructions.trim()) {
-                throw new Error("Follow-up instructions must not be empty.");
-            }
-            if (delegationInFlight) {
-                throw new Error("A delegation is already running; run one task at a time.");
-            }
-            const taskSession = activeTaskSession;
-            const toolContextHandle = activeToolContextHandle;
-            if (!taskSession || !toolContextHandle) {
-                throw new Error("No active Worker session. Call coo_start_task first.");
-            }
-            delegationInFlight = true;
-            toolContextHandle.current = extensionToolContext;
-            try {
-                const { onStatus, onActivity } = createDelegationCallbacks(
-                    extensionToolContext,
-                    `coo (followup ${taskSession.followupCount + 1})`,
-                    onUpdate,
-                );
-                const outcome = await followupTaskSession(
-                    taskSession,
-                    parameters.followupInstructions,
-                    signal,
-                    onStatus,
-                    onActivity,
-                );
-                reportDelegationFailure(extensionToolContext, outcome);
-                setOutcomeStatus(extensionToolContext, outcome);
-                return {
-                    content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
-                    details: toToolDetails(outcome),
-                };
-            } catch (error) {
-                clearActiveTaskSession(extensionToolContext);
-                throw new Error(`coo_continue_task failed: ${errorText(error)}`, { cause: error });
-            } finally {
-                toolContextHandle.current = undefined;
+                if (delegationToolContextHandle) delegationToolContextHandle.current = undefined;
                 delegationInFlight = false;
             }
         },
@@ -285,9 +249,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         clearActiveTaskSession();
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
-        for (const name of ["coo_start_task", "coo_continue_task"]) {
-            if (availableTools.has(name)) activeTools.add(name);
-        }
+        if (availableTools.has("coo_delegate")) activeTools.add("coo_delegate");
         extensionApi.setActiveTools([...activeTools]);
         setStatus(extensionContext, "coo: lead");
     });

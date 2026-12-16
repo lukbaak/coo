@@ -4,15 +4,15 @@ import type { DelegationOutcome } from "./orchestrator.ts";
 function suggestedNextStepFor(outcome: DelegationOutcome): string {
     switch (outcome.status) {
         case "verified_clean":
-            return "Re-inspect the workspace and any other changed state to confirm the user's request is satisfied, or call `coo_continue_task` for remaining gaps.";
+            return "Re-inspect the workspace and any other changed state to confirm the user's request is satisfied, or call `coo_delegate` for remaining gaps.";
         case "no_changes":
-            return "The Worker ran no write, edit, or bash tools, so verification did not run. Re-inspect the workspace and other relevant state to decide whether the task was already satisfied or needs `coo_continue_task`.";
+            return "The Worker ran no write, edit, or bash tools, so verification did not run. Re-inspect the workspace and other relevant state to decide whether the task was already satisfied or needs `coo_delegate`.";
         case "max_rounds_reached":
-            return "The round limit was reached before the Pending Change Request above could be sent to the Worker. Re-inspect the workspace and other relevant state, then continue via `coo_continue_task` or report the unresolved issue to the user.";
+            return "The round limit was reached before the Pending Change Request above could be sent to the Worker. Re-inspect the workspace and other relevant state, then continue via `coo_delegate` or report the unresolved issue to the user.";
         case "worker_error":
-            return "The Worker failed mid-run; partial actions above may already have taken effect, and any partial Worker text was omitted. Re-inspect the workspace and other relevant state before retrying with `coo_continue_task` or reporting the failure.";
+            return "The Worker failed mid-run; partial actions above may already have taken effect, and any partial Worker text was omitted. Re-inspect the workspace and other relevant state before retrying with `coo_delegate` or reporting the failure.";
         case "verification_error":
-            return "The Verifier failed. Re-inspect the workspace and other relevant state to take over verification yourself, or call `coo_continue_task` if Worker changes are needed (verification re-runs only if the Worker runs write, edit, or bash tools).";
+            return "The Verifier failed. Re-inspect the workspace and other relevant state to take over verification yourself, or call `coo_delegate` if Worker changes are needed (verification re-runs only if the Worker runs write, edit, or bash tools).";
     }
 }
 
