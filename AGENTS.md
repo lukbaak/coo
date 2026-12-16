@@ -1,4 +1,4 @@
-# coo
+# AGENTS.md
 
 - Do not write comments or docstrings in code files (`//`, `/* */`, `/** */`). Name modules, classes, functions, methods, and variables so their meaning and intent are clear without explanation; prefer a longer, descriptive name over a short, ambiguous one.
 - Put only important design decisions, trade-offs, and other context that naming cannot express in `doc/development.md`, stating the choice and its reason; do not document behavior observable from reading the code or purely preferential choices.
@@ -7,3 +7,10 @@
 - Write temporary files, scratch scripts, build artifacts, and command outputs to `./.tmp/` rather than `/tmp`, `/var/tmp`, or OS temp directories; create `./.tmp/` if missing, and prefix commands that spawn system temp files with `TMPDIR="$PWD/.tmp"`.
 - By default, verify changes with temporary tests or verification scripts under `./.tmp/` and delete them after use; only add persistent test files when the user asks for them. Test dependencies may be added as needed.
 - Add a rule to `AGENTS.md` only when code or tools cannot convey it, and state each rule once.
+
+## Prompts and tool schemas
+
+- Because models grow more capable over time, prompts should declare only workflow rules and preferences, omitting anything a model can discover or handle well on its own.
+- Because obsolete or noisy context degrades model intelligence, give each role only the rules and context it needs.
+- Keep workflow rules in `prompts/*.txt`, and keep tool schemas to what the tool does and any non-obvious constraints.
+- Use enumerations only when each item prevents a distinct mistake, and write plain sentences without coined terms, double negatives, or em dashes.

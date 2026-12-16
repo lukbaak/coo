@@ -1,5 +1,9 @@
 # Development notes
 
+## Context isolation
+
+Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Verifier reviews workspace state without Worker history or superseded briefs.
+
 ## Host-neutral orchestration
 
 The orchestration loop, host contracts, and report stay host-neutral so another runtime adapter such as a DSH adapter can implement the same contract without coupling the loop to Pi.
@@ -45,3 +49,9 @@ A later `submit_verdict` call replaces an earlier batched or premature verdict; 
 ## Worker and task lifecycle
 
 The warm Worker stays alive across follow-ups and is disposed on task end, branch rewind, and shutdown so its context cannot leak across branches or later turns. `session_start` keeps the coo tools active even when the current active-tool set omitted them because the extension is unusable without them. Clearing the active task ignores dispose errors because an unusable session only needs its reference cleared.
+
+## Prompt design
+
+The Lead always re-inspects state after every delegation even on `verified_clean` because the Verifier checks code quality and `<worker_task>` compliance without seeing the user conversation, whereas only the Lead can judge alignment with the user's request. `worker.txt` does not instruct the Worker to run checks so capable models decide what to check on their own. `coo_continue_task` passes only the follow-up brief (not the original brief) to a fresh Verifier so follow-up verification stays focused on the current step without re-auditing earlier requirements.
+
+The Lead asks the user to decide meaningful choices before delegating, while the Worker implements the best fit for the task and codebase when options arise mid-run because neither Worker nor Verifier can ask the user. The Verifier carries notable choices and alternatives into its `"clean"` summary because `formatOutcomeForLead` omits `Worker Output` on `verified_clean` to keep Lead context compact, and `worker.txt` notes that only the latest response is forwarded because a clean-slate confirmation Verifier receives only the final round's `<worker_output>`.
