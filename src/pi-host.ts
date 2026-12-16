@@ -9,6 +9,7 @@ import {
     type AgentSession,
     type AgentSessionEvent,
     type AgentToolResult,
+    type ContextUsage,
     type ExtensionContext,
     type ExtensionToolContext,
     type ToolDefinition,
@@ -313,9 +314,19 @@ export async function createSubagentSession(
     }
     if (definition.onActivity) {
         const onActivity = definition.onActivity;
+        let lastContextUsageSnapshot: string | undefined;
         session.subscribe((event) => {
             const message = activityFromSessionEvent(definition.label, event);
             if (message) onActivity(message);
+            if (event.type !== "turn_end" && event.type !== "compaction_end" && event.type !== "agent_end") {
+                return;
+            }
+            const contextUsage = session.getContextUsage();
+            if (!contextUsage) return;
+            const contextUsageSnapshot = contextUsageSnapshotIfChanged(lastContextUsageSnapshot, contextUsage);
+            if (contextUsageSnapshot === undefined) return;
+            lastContextUsageSnapshot = contextUsageSnapshot;
+            onActivity(formatContextUsageActivityLine(definition.label, contextUsage));
         });
     }
     session.subscribe((event) => {
@@ -364,6 +375,37 @@ function formatActivityTimestamp(now: Date): string {
     const minutes = String(now.getMinutes()).padStart(2, "0");
     const seconds = String(now.getSeconds()).padStart(2, "0");
     return `${hours}:${minutes}:${seconds}`;
+}
+
+export function formatCompactTokenCount(count: number): string {
+    if (count < 1000) return count.toString();
+    if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
+    if (count < 1000000) return `${Math.round(count / 1000)}k`;
+    if (count < 10000000) return `${(count / 1000000).toFixed(1)}M`;
+    return `${Math.round(count / 1000000)}M`;
+}
+
+export function formatContextUsage(contextUsage: ContextUsage): string {
+    const formattedContextWindow = formatCompactTokenCount(contextUsage.contextWindow);
+    return contextUsage.percent === null
+        ? `?/${formattedContextWindow}`
+        : `${contextUsage.percent.toFixed(1)}%/${formattedContextWindow}`;
+}
+
+export function formatContextUsageActivityLine(
+    label: "Worker" | "Verifier",
+    contextUsage: ContextUsage,
+    now: Date = new Date(),
+): string {
+    return `${formatActivityTimestamp(now)} ${label}: context ${formatContextUsage(contextUsage)}`;
+}
+
+export function contextUsageSnapshotIfChanged(
+    previousSnapshot: string | undefined,
+    contextUsage: ContextUsage,
+): string | undefined {
+    const snapshot = formatContextUsage(contextUsage);
+    return snapshot === previousSnapshot ? undefined : snapshot;
 }
 
 function operationKeyFromToolCallId(toolCallId: string): string {

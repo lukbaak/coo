@@ -28,6 +28,10 @@ The action journal stores only pointers (write/edit paths and bash commands) rat
 
 Live activity derives a short deterministic SHA-256 key from Pi's `toolCallId` so tool start and finish lines can be correlated without maintaining state; the key stays live-activity-only rather than being added to the action journal or report because those contracts do not depend on Pi tool call IDs. Bash tool start lines include the complete command without truncation so live activity shows what is running; this accepts that commands may expose sensitive arguments in the activity stream.
 
+## Live activity context usage
+
+Context usage is sampled only at `turn_end`, `compaction_end`, and `agent_end` because Pi appends messages after dispatching `message_end` and `getContextUsage()` rebuilds the session projection, so sampling on message or tool events would report stale usage or repeat projection work; emitted lines are deduplicated against the last formatted snapshot so unchanged displayed context does not produce repeated lines.
+
 ## Error tracking and failed prompts
 
 Pi resolves `prompt()` after an error, so callers inspect tracked assistant `turn_end` outcomes instead of relying on `prompt()` throwing. Abort handling ignores `session.abort()` errors because the session may already have settled and the prompt call reports the outcome. A failed Worker prompt has no authoritative handoff summary, so partial current-run text is omitted for Lead inspection while actions recorded so far are kept. A Verifier protocol failure is treated as a delegation failure rather than a code defect so malformed verdict output is not sent to Worker as review feedback.
