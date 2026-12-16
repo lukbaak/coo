@@ -1,19 +1,42 @@
 export type WorkerAction =
     | { kind: "write"; path: string }
     | { kind: "edit"; path: string }
-    | { kind: "bash"; command: string; exitCode: number | null };
+    | { kind: "bash"; command: string };
 
-function formatAction(action: WorkerAction, index: number): string {
-    if (action.kind === "bash") {
-        const command = action.command.replace(/\s*\n\s*/g, " ").trim();
-        return `${index}. bash \`${command}\` (exit ${action.exitCode ?? "unknown"})`;
-    }
-    return `${index}. ${action.kind} \`${action.path}\``;
+type FileAction = Extract<WorkerAction, { kind: "write" | "edit" }>;
+type BashAction = Extract<WorkerAction, { kind: "bash" }>;
+
+function isFileAction(action: WorkerAction): action is FileAction {
+    return action.kind !== "bash";
+}
+
+function isBashAction(action: WorkerAction): action is BashAction {
+    return action.kind === "bash";
+}
+
+function formatFileAction(action: FileAction): string {
+    return `- ${action.kind} \`${action.path}\``;
+}
+
+function formatBashAction(action: BashAction, commandNumber: number): string {
+    const command = action.command.replace(/\s*\n\s*/g, " ").trim();
+    return `${commandNumber}. bash \`${command}\``;
+}
+
+function formatJournalSection(heading: string, lines: string[]): string {
+    return `${heading}\n${lines.length === 0 ? "(none)" : lines.join("\n")}`;
 }
 
 export function formatActionJournal(actions: WorkerAction[]): string {
     if (actions.length === 0) return "(no write/edit/bash actions)";
-    return actions.map((action, index) => formatAction(action, index + 1)).join("\n");
+    const fileLines = actions.filter(isFileAction).map(formatFileAction);
+    const bashLines = actions
+        .filter(isBashAction)
+        .map((action, index) => formatBashAction(action, index + 1));
+    return [
+        formatJournalSection("Files written or edited:", fileLines),
+        formatJournalSection("Commands executed:", bashLines),
+    ].join("\n\n");
 }
 
 function actionKey(action: WorkerAction): string {

@@ -22,7 +22,7 @@ Result conversion preserves `outcome.isError` even when Pi sets it without `outc
 
 ## Action journal
 
-The action journal deliberately stores only pointers — write/edit paths and bash commands with exit status — rather than diffs or outputs, and the Verifier reconstructs the actual changes from the workspace. Deduplication keeps the latest occurrence of each action while preserving the order of those latest occurrences, treats write and edit as distinct actions, and keys bash entries by command text.
+The action journal deliberately stores only pointers — write/edit paths and bash commands — rather than diffs or outputs, and the Verifier reconstructs the actual changes from the workspace. Deduplication keeps the latest occurrence of each action while preserving the order of those latest occurrences, treats write and edit as distinct actions, and keys bash entries by command text. Journal formatting groups write/edit paths into an unordered list and bash commands into an ordered list, so file changes are scannable while command execution order remains visible.
 
 ## Live activity operation keys
 

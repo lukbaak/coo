@@ -388,16 +388,6 @@ export function activityFromSessionEvent(
     return undefined;
 }
 
-function extractBashExitCode(event: ToolResultEvent): number | null {
-    if (!event.isError) return 0;
-    const structuredContent = event.structuredContent;
-    if (structuredContent && typeof structuredContent === "object" && !Array.isArray(structuredContent)) {
-        const exitCode = (structuredContent as Record<string, unknown>).exit_code;
-        if (typeof exitCode === "number" && Number.isInteger(exitCode)) return exitCode;
-    }
-    return null;
-}
-
 export function actionFromToolResult(event: ToolResultEvent): WorkerAction | undefined {
     if (event.toolName === "write" || event.toolName === "edit") {
         if (event.isError) return undefined;
@@ -407,7 +397,7 @@ export function actionFromToolResult(event: ToolResultEvent): WorkerAction | und
     if (event.toolName === "bash") {
         const command = event.input.command;
         if (typeof command !== "string") return undefined;
-        return { kind: "bash", command, exitCode: extractBashExitCode(event) };
+        return { kind: "bash", command };
     }
     return undefined;
 }
