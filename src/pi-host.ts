@@ -19,7 +19,7 @@ import type { WorkerAction } from "./action-journal.ts";
 import { VERIFIER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
 import type {
     AgentHost,
-    HostAgentOptions,
+    SubagentCallbacks,
     VerifierAgent,
     VerifierReport,
     WorkerAgent,
@@ -71,13 +71,13 @@ const FORWARD_EXCLUDED_TOOLS = new Set([
     "submit_verdict",
 ]);
 
-function matchesToolEntry(entry: string, name: string): boolean {
-    if (!entry.includes("*")) return entry === name;
-    const pattern = entry
+function matchesToolEntry(toolPattern: string, toolName: string): boolean {
+    if (!toolPattern.includes("*")) return toolPattern === toolName;
+    const pattern = toolPattern
         .split("*")
         .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
         .join(".*");
-    return new RegExp(`^${pattern}$`).test(name);
+    return new RegExp(`^${pattern}$`).test(toolName);
 }
 
 function isObjectSchema(value: unknown): value is TSchema {
@@ -88,17 +88,17 @@ export function toForwardedToolResult(
     toolName: string,
     outcome: ToolCallOutcome,
 ): AgentToolResult<unknown> {
-    const result = outcome.result;
-    const content = Array.isArray(result?.content) ? result.content : [];
+    const nestedResult = outcome.result;
+    const content = Array.isArray(nestedResult?.content) ? nestedResult.content : [];
     const isError = outcome.isError === true;
     return {
         content:
             isError && content.length === 0
                 ? [{ type: "text", text: `Tool "${toolName}" failed.` }]
                 : content,
-        details: result?.details,
-        ...(result?.structuredContent !== undefined
-            ? { structuredContent: result.structuredContent }
+        details: nestedResult?.details,
+        ...(nestedResult?.structuredContent !== undefined
+            ? { structuredContent: nestedResult.structuredContent }
             : {}),
         ...(isError ? { isError: true } : {}),
     };
@@ -108,11 +108,11 @@ type ToolInfoWithOutputSchema = ToolInfo & { outputSchema?: TSchema };
 
 export function createForwardedToolDefinition(
     tool: CallableTool,
-    info: ToolInfo | undefined,
+    toolInfo: ToolInfo | undefined,
     getActiveToolContext: () => ExtensionToolContext | undefined,
 ): ToolDefinition<TSchema, unknown> {
     const candidateOutputSchema =
-        tool.outputSchema ?? (info as ToolInfoWithOutputSchema | undefined)?.outputSchema;
+        tool.outputSchema ?? (toolInfo as ToolInfoWithOutputSchema | undefined)?.outputSchema;
     const outputSchema = isObjectSchema(candidateOutputSchema) ? candidateOutputSchema : undefined;
 
     return {
@@ -126,10 +126,10 @@ export function createForwardedToolDefinition(
             : {}),
         ...(tool.prepareArguments ? { prepareArguments: tool.prepareArguments } : {}),
         ...(tool.executionMode ? { executionMode: tool.executionMode } : {}),
-        ...(info?.promptGuidelines?.length ? { promptGuidelines: [...info.promptGuidelines] } : {}),
-        ...(info?.namespace ? { namespace: info.namespace } : {}),
-        ...(info?.annotations ? { annotations: { ...info.annotations } } : {}),
-        async execute(_toolCallId, params, signal, onUpdate) {
+        ...(toolInfo?.promptGuidelines?.length ? { promptGuidelines: [...toolInfo.promptGuidelines] } : {}),
+        ...(toolInfo?.namespace ? { namespace: toolInfo.namespace } : {}),
+        ...(toolInfo?.annotations ? { annotations: { ...toolInfo.annotations } } : {}),
+        async execute(_toolCallId, parameters, signal, onUpdate) {
             if (signal?.aborted) {
                 return {
                     content: [{ type: "text", text: "Operation aborted" }],
@@ -137,13 +137,13 @@ export function createForwardedToolDefinition(
                     isError: true,
                 };
             }
-            const activeCtx = getActiveToolContext();
-            if (!activeCtx) {
+            const activeToolContext = getActiveToolContext();
+            if (!activeToolContext) {
                 throw new Error(
                     `Forwarded tool "${tool.name}" cannot run without an active coo delegation context.`,
                 );
             }
-            const outcome = await activeCtx.executeTool(tool.name, params, {
+            const outcome = await activeToolContext.executeTool(tool.name, parameters, {
                 signal,
                 onUpdate,
             });
@@ -153,39 +153,39 @@ export function createForwardedToolDefinition(
 }
 
 export function createForwardedTools(
-    source: LeadToolsSource | undefined,
+    leadToolsSource: LeadToolsSource | undefined,
     options: ForwardedToolFilterOptions = {},
 ): Array<ToolDefinition<TSchema, unknown>> {
-    if (!source) return [];
-    const activeCtx = source.getActiveToolContext();
-    if (!activeCtx) return [];
+    if (!leadToolsSource) return [];
+    const activeToolContext = leadToolsSource.getActiveToolContext();
+    if (!activeToolContext) return [];
 
-    const activeNames = new Set(source.getActiveTools());
-    const toolInfoByName = new Map(source.getAllTools().map((info) => [info.name, info]));
-    const excludeTools = options.excludeTools ?? [];
-    const seen = new Set<string>(options.existingToolNames ?? []);
-    const forwarded: Array<ToolDefinition<TSchema, unknown>> = [];
+    const activeToolNames = new Set(leadToolsSource.getActiveTools());
+    const toolInfoByName = new Map(leadToolsSource.getAllTools().map((toolInfo) => [toolInfo.name, toolInfo]));
+    const excludedToolPatterns = options.excludeTools ?? [];
+    const seenToolNames = new Set<string>(options.existingToolNames ?? []);
+    const forwardedTools: Array<ToolDefinition<TSchema, unknown>> = [];
 
-    for (const tool of activeCtx.tools ?? []) {
+    for (const tool of activeToolContext.tools ?? []) {
         if (!tool.name || !isObjectSchema(tool.parameters)) continue;
-        if (!activeNames.has(tool.name)) continue;
+        if (!activeToolNames.has(tool.name)) continue;
         if (FORWARD_EXCLUDED_TOOLS.has(tool.name)) continue;
-        if (seen.has(tool.name)) continue;
-        if (excludeTools.some((entry) => matchesToolEntry(entry, tool.name))) continue;
+        if (seenToolNames.has(tool.name)) continue;
+        if (excludedToolPatterns.some((toolPattern) => matchesToolEntry(toolPattern, tool.name))) continue;
 
-        seen.add(tool.name);
-        forwarded.push(
+        seenToolNames.add(tool.name);
+        forwardedTools.push(
             createForwardedToolDefinition(
                 tool,
                 toolInfoByName.get(tool.name),
-                source.getActiveToolContext,
+                leadToolsSource.getActiveToolContext,
             ),
         );
     }
-    return forwarded;
+    return forwardedTools;
 }
 
-export function verifierToolSetError(activeTools: string[]): string | undefined {
+export function verifierToolSetErrorMessage(activeTools: string[]): string | undefined {
     if (
         VERIFIER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
         VERIFIER_DENY_TOOLS.some((name) => activeTools.includes(name))
@@ -199,14 +199,14 @@ function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-async function promptWithAbort(session: AgentSession, text: string, signal?: AbortSignal): Promise<void> {
+async function promptWithAbort(session: AgentSession, promptText: string, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw new Error("Task aborted.");
     const onAbort = () => {
         void session.abort().catch(() => {});
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
-        await session.prompt(text);
+        await session.prompt(promptText);
     } finally {
         signal?.removeEventListener("abort", onAbort);
     }
@@ -220,40 +220,40 @@ interface SessionTurnState {
 }
 
 function trackSessionTurnState(session: AgentSession): SessionTurnState {
-    let lastError: string | undefined;
-    let lastText = "";
-    let sawTurn = false;
+    let lastTurnError: string | undefined;
+    let latestAssistantText = "";
+    let assistantTurnRecorded = false;
     session.subscribe((event) => {
         if (event.type !== "turn_end" || event.message.role !== "assistant") return;
-        sawTurn = true;
+        assistantTurnRecorded = true;
         const text = event.message.content
             .filter((part) => part.type === "text")
             .map((part) => part.text)
             .join("\n")
             .trim();
-        if (text) lastText = text;
+        if (text) latestAssistantText = text;
         if (event.message.stopReason === "error") {
-            lastError = event.message.errorMessage ?? "The model provider returned an error.";
+            lastTurnError = event.message.errorMessage ?? "The model provider returned an error.";
         } else if (event.message.stopReason === "aborted") {
-            lastError = "The model provider aborted the turn.";
+            lastTurnError = "The model provider aborted the turn.";
         } else {
-            lastError = undefined;
+            lastTurnError = undefined;
         }
     });
     return {
         clear() {
-            lastError = undefined;
-            lastText = "";
-            sawTurn = false;
+            lastTurnError = undefined;
+            latestAssistantText = "";
+            assistantTurnRecorded = false;
         },
         getError() {
-            return lastError;
+            return lastTurnError;
         },
         lastAssistantText() {
-            return lastText;
+            return latestAssistantText;
         },
         sawAssistantTurn() {
-            return sawTurn;
+            return assistantTurnRecorded;
         },
     };
 }
@@ -284,9 +284,9 @@ export async function createSubagentSession(
         systemPromptOverride: () => definition.systemPrompt,
         appendSystemPromptOverride: () => [],
         extensionFactories: [
-            (pi) => {
-                for (const tool of extraTools) pi.registerTool(tool);
-                pi.on("tool_result", async (event) => definition.onToolResult?.(event));
+            (extensionApi) => {
+                for (const tool of extraTools) extensionApi.registerTool(tool);
+                extensionApi.on("tool_result", async (event) => definition.onToolResult?.(event));
             },
         ],
     });
@@ -341,17 +341,17 @@ export async function createSubagentSession(
 }
 
 function formatActivityDuration(durationMs: number): string {
-    const roundedMs = Math.round(durationMs);
-    if (roundedMs < 1000) return `${roundedMs}ms`;
-    const tenths = Math.round(roundedMs / 100);
-    if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`;
-    const totalSeconds = Math.round(roundedMs / 1000);
+    const roundedDurationMs = Math.round(durationMs);
+    if (roundedDurationMs < 1000) return `${roundedDurationMs}ms`;
+    const tenthsOfSecond = Math.round(roundedDurationMs / 100);
+    if (tenthsOfSecond < 600) return `${(tenthsOfSecond / 10).toFixed(1)}s`;
+    const totalSeconds = Math.round(roundedDurationMs / 1000);
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
     return `${minutes}m${seconds}s`;
 }
 
-function toolActivityDetail(toolName: string, args: unknown): string | undefined {
+function bashCommandFromToolArguments(toolName: string, args: unknown): string | undefined {
     if (toolName !== "bash") return undefined;
     if (!args || typeof args !== "object" || Array.isArray(args)) return undefined;
     const command = (args as Record<string, unknown>).command;
@@ -368,8 +368,8 @@ export function activityFromSessionEvent(
     now: Date = new Date(),
 ): string | undefined {
     if (event.type === "tool_execution_start") {
-        const detail = toolActivityDetail(event.toolName, event.args);
-        const suffix = detail === undefined ? "" : ` — ${detail}`;
+        const bashCommand = bashCommandFromToolArguments(event.toolName, event.args);
+        const suffix = bashCommand === undefined ? "" : ` — ${bashCommand}`;
         return `[${formatActivityTimestamp(now)}] ${label}: ${event.toolName}${suffix}`;
     }
     if (event.type === "tool_execution_end") {
@@ -391,10 +391,10 @@ export function activityFromSessionEvent(
 
 function extractBashExitCode(event: ToolResultEvent): number | null {
     if (!event.isError) return 0;
-    const structured = event.structuredContent;
-    if (structured && typeof structured === "object" && !Array.isArray(structured)) {
-        const code = (structured as Record<string, unknown>).exit_code;
-        if (typeof code === "number" && Number.isInteger(code)) return code;
+    const structuredContent = event.structuredContent;
+    if (structuredContent && typeof structuredContent === "object" && !Array.isArray(structuredContent)) {
+        const exitCode = (structuredContent as Record<string, unknown>).exit_code;
+        if (typeof exitCode === "number" && Number.isInteger(exitCode)) return exitCode;
     }
     return null;
 }
@@ -415,22 +415,22 @@ export function actionFromToolResult(event: ToolResultEvent): WorkerAction | und
 
 async function createPiWorker(
     config: PiHostConfig,
-    agentOptions: HostAgentOptions = {},
+    callbacks: SubagentCallbacks = {},
 ): Promise<WorkerAgent> {
     let disposed = false;
-    const actionState: { current: WorkerAction[] } = { current: [] };
+    let recordedRoundActions: WorkerAction[] = [];
 
     const session = await createSubagentSession(config, {
         label: "Worker",
         systemPrompt: WORKER_SYSTEM_PROMPT,
         excludeTools: WORKER_DENY_TOOLS,
         onToolResult: (event) => {
-            const action = actionFromToolResult(event);
-            if (action) actionState.current.push(action);
+            const workerAction = actionFromToolResult(event);
+            if (workerAction) recordedRoundActions.push(workerAction);
         },
-        onToolStart: agentOptions.onToolStart,
-        onActivity: agentOptions.onActivity,
-        onWarning: agentOptions.onWarning,
+        onToolStart: callbacks.onToolStart,
+        onActivity: callbacks.onActivity,
+        onWarning: callbacks.onWarning,
     });
     const activeTools = session.getActiveToolNames();
     if (
@@ -443,36 +443,36 @@ async function createPiWorker(
     const sessionTurnState = trackSessionTurnState(session);
 
     return {
-        async prompt(text, signal) {
-            actionState.current = [];
+        async prompt(promptText, signal) {
+            recordedRoundActions = [];
             sessionTurnState.clear();
             try {
-                await promptWithAbort(session, text, signal);
+                await promptWithAbort(session, promptText, signal);
                 if (signal?.aborted) throw new Error("Task aborted.");
                 const failure = sessionTurnState.getError();
                 if (failure) {
                     return {
                         text: "",
-                        actions: [...actionState.current],
+                        actions: [...recordedRoundActions],
                         error: failure,
                     };
                 }
                 if (!sessionTurnState.sawAssistantTurn()) {
                     return {
                         text: "",
-                        actions: [...actionState.current],
+                        actions: [...recordedRoundActions],
                         error: "Worker run completed without an assistant turn.",
                     };
                 }
                 return {
                     text: sessionTurnState.lastAssistantText(),
-                    actions: [...actionState.current],
+                    actions: [...recordedRoundActions],
                 };
             } catch (error) {
                 if (signal?.aborted) throw error;
                 return {
                     text: "",
-                    actions: [...actionState.current],
+                    actions: [...recordedRoundActions],
                     error: errorText(error),
                 };
             }
@@ -501,14 +501,14 @@ export const verdictSchema = Type.Object(
     { additionalProperties: false },
 );
 
-export type VerdictParams = Static<typeof verdictSchema>;
+export type VerdictParameters = Static<typeof verdictSchema>;
 
-export function toVerifierReport(params: VerdictParams): VerifierReport {
-    const report = params.report.trim();
+export function toVerifierReport(parameters: VerdictParameters): VerifierReport {
+    const report = parameters.report.trim();
     if (!report) {
         throw new Error("submit_verdict requires a non-empty report.");
     }
-    return params.verdict === "clean" ? { summary: report } : { changeRequest: report };
+    return parameters.verdict === "clean" ? { summary: report } : { changeRequest: report };
 }
 
 function fallbackVerifierReport(): VerifierReport {
@@ -523,7 +523,7 @@ const VERDICT_RECOVERY_PROMPT =
 
 async function createPiVerifier(
     config: PiHostConfig,
-    agentOptions: HostAgentOptions = {},
+    callbacks: SubagentCallbacks = {},
 ): Promise<VerifierAgent> {
     let capturedVerdict: VerifierReport | undefined;
     let disposed = false;
@@ -535,8 +535,8 @@ async function createPiVerifier(
         executionMode: "sequential",
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },
-        async execute(_toolCallId, params: VerdictParams) {
-            capturedVerdict = toVerifierReport(params);
+        async execute(_toolCallId, parameters: VerdictParameters) {
+            capturedVerdict = toVerifierReport(parameters);
             return {
                 content: [{ type: "text", text: "Verification report recorded." }],
                 details: capturedVerdict,
@@ -550,15 +550,15 @@ async function createPiVerifier(
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
-        onToolStart: agentOptions.onToolStart,
-        onActivity: agentOptions.onActivity,
-        onWarning: agentOptions.onWarning,
+        onToolStart: callbacks.onToolStart,
+        onActivity: callbacks.onActivity,
+        onWarning: callbacks.onWarning,
     });
     const activeTools = session.getActiveToolNames();
-    const toolSetError = verifierToolSetError(activeTools);
-    if (toolSetError) {
+    const toolSetErrorMessage = verifierToolSetErrorMessage(activeTools);
+    if (toolSetErrorMessage) {
         session.dispose();
-        throw new Error(toolSetError);
+        throw new Error(toolSetErrorMessage);
     }
     const sessionTurnState = trackSessionTurnState(session);
     session.subscribe((event) => {
@@ -597,25 +597,25 @@ async function createPiVerifier(
 }
 
 export async function createPiHost(
-    ctx: ExtensionContext,
+    extensionContext: ExtensionContext,
     leadTools?: LeadToolsSource,
 ): Promise<AgentHost> {
     const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
     const config: PiHostConfig = {
-        cwd: ctx.cwd,
-        model: ctx.model,
-        thinkingLevel: ctx.thinkingLevel,
+        cwd: extensionContext.cwd,
+        model: extensionContext.model,
+        thinkingLevel: extensionContext.thinkingLevel,
         modelRuntime,
-        projectTrusted: ctx.isProjectTrusted(),
+        projectTrusted: extensionContext.isProjectTrusted(),
         onWarning: (message) => {
-            const activeCtx = leadTools?.getActiveToolContext() ?? ctx;
-            if (activeCtx.hasUI) activeCtx.ui.notify(message, "warning");
+            const activeToolContext = leadTools?.getActiveToolContext() ?? extensionContext;
+            if (activeToolContext.hasUI) activeToolContext.ui.notify(message, "warning");
             else console.warn(`[coo] ${message}`);
         },
         leadTools,
     };
     return {
-        createWorker: (options) => createPiWorker(config, options),
-        createVerifier: (options) => createPiVerifier(config, options),
+        createWorker: (callbacks) => createPiWorker(config, callbacks),
+        createVerifier: (callbacks) => createPiVerifier(config, callbacks),
     };
 }

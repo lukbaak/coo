@@ -3,21 +3,21 @@ import { dedupeActions, formatActionJournal } from "./action-journal.ts";
 
 describe("formatActionJournal", () => {
     it("formats write/edit paths and bash commands with exit status", () => {
-        const text = formatActionJournal([
+        const formattedJournal = formatActionJournal([
             { kind: "write", path: "src/a.ts" },
             { kind: "edit", path: "src/b.ts" },
             { kind: "bash", command: "pnpm test", exitCode: 1 },
         ]);
 
-        expect(text).toContain("1. write `src/a.ts`");
-        expect(text).toContain("2. edit `src/b.ts`");
-        expect(text).toContain("3. bash `pnpm test` (exit 1)");
+        expect(formattedJournal).toContain("1. write `src/a.ts`");
+        expect(formattedJournal).toContain("2. edit `src/b.ts`");
+        expect(formattedJournal).toContain("3. bash `pnpm test` (exit 1)");
     });
 
     it("shows unknown exit status when none was reported", () => {
-        const text = formatActionJournal([{ kind: "bash", command: "ssh host deploy", exitCode: null }]);
+        const formattedJournal = formatActionJournal([{ kind: "bash", command: "ssh host deploy", exitCode: null }]);
 
-        expect(text).toContain("bash `ssh host deploy` (exit unknown)");
+        expect(formattedJournal).toContain("bash `ssh host deploy` (exit unknown)");
     });
 
     it("reports an empty journal", () => {
@@ -27,33 +27,33 @@ describe("formatActionJournal", () => {
     it("does not truncate long commands or paths", () => {
         const path = `src/${"a".repeat(900)}.ts`;
         const command = `printf ${"x".repeat(900)}`;
-        const text = formatActionJournal([
+        const formattedJournal = formatActionJournal([
             { kind: "write", path },
             { kind: "bash", command, exitCode: 1 },
         ]);
 
-        expect(text).toContain(path);
-        expect(text).toContain(command);
+        expect(formattedJournal).toContain(path);
+        expect(formattedJournal).toContain(command);
     });
 
     it("keeps every action in a large journal", () => {
-        const bash = Array.from({ length: 100 }, (_, index) => ({
+        const bashActions = Array.from({ length: 100 }, (_, index) => ({
             kind: "bash" as const,
             command: `command-${index} ${"x".repeat(450)}`,
             exitCode: 0,
         }));
-        const text = formatActionJournal([{ kind: "write", path: "src/a.ts" }, ...bash]);
+        const formattedJournal = formatActionJournal([{ kind: "write", path: "src/a.ts" }, ...bashActions]);
 
-        expect(text).toContain("write `src/a.ts`");
-        expect(text).toContain("command-0 ");
-        expect(text).toContain("command-99 ");
-        expect(text).not.toContain("omitted");
+        expect(formattedJournal).toContain("write `src/a.ts`");
+        expect(formattedJournal).toContain("command-0 ");
+        expect(formattedJournal).toContain("command-99 ");
+        expect(formattedJournal).not.toContain("omitted");
     });
 });
 
 describe("dedupeActions", () => {
     it("keeps only the latest occurrence of each action", () => {
-        const deduped = dedupeActions([
+        const deduplicatedActions = dedupeActions([
             { kind: "write", path: "src/a.ts" },
             { kind: "bash", command: "pnpm test", exitCode: 0 },
             { kind: "write", path: "src/b.ts" },
@@ -61,7 +61,7 @@ describe("dedupeActions", () => {
             { kind: "write", path: "src/a.ts" },
         ]);
 
-        expect(deduped).toEqual([
+        expect(deduplicatedActions).toEqual([
             { kind: "write", path: "src/b.ts" },
             { kind: "bash", command: "pnpm test", exitCode: 1 },
             { kind: "write", path: "src/a.ts" },
@@ -69,13 +69,13 @@ describe("dedupeActions", () => {
     });
 
     it("treats write and edit as distinct actions", () => {
-        const deduped = dedupeActions([
+        const deduplicatedActions = dedupeActions([
             { kind: "write", path: "src/a.ts" },
             { kind: "edit", path: "src/a.ts" },
             { kind: "write", path: "src/a.ts" },
         ]);
 
-        expect(deduped).toEqual([
+        expect(deduplicatedActions).toEqual([
             { kind: "edit", path: "src/a.ts" },
             { kind: "write", path: "src/a.ts" },
         ]);

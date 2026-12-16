@@ -12,7 +12,7 @@ import {
     createForwardedTools,
     createSubagentSession,
     toForwardedToolResult,
-    verifierToolSetError,
+    verifierToolSetErrorMessage,
     type CallableTool,
     type LeadToolsSource,
     type ToolCallOutcome,
@@ -29,7 +29,7 @@ const VERIFIER_TOOLS = [
     "ls",
     "submit_verdict",
 ];
-const TOOL_SET_ERROR = "Verifier session did not activate the expected verification tool set.";
+const TOOL_SET_ERROR_MESSAGE = "Verifier session did not activate the expected verification tool set.";
 
 function makeCallableTool(
     name: string,
@@ -90,7 +90,7 @@ function makeToolContext(
     } as unknown as ExtensionToolContext;
 }
 
-function makeOutcome(
+function makeToolCallOutcome(
     name: string,
     result: AgentToolResult<unknown>,
     isError: boolean,
@@ -102,25 +102,25 @@ function makeOutcome(
     };
 }
 
-describe("verifierToolSetError", () => {
+describe("verifierToolSetErrorMessage", () => {
     it("accepts the expected Verifier tool set and extra forwarded tools", () => {
-        expect(verifierToolSetError(VERIFIER_TOOLS)).toBeUndefined();
+        expect(verifierToolSetErrorMessage(VERIFIER_TOOLS)).toBeUndefined();
         expect(
-            verifierToolSetError([...VERIFIER_TOOLS, "web_search", "web_fetch", "mcp__docs__search"]),
+            verifierToolSetErrorMessage([...VERIFIER_TOOLS, "web_search", "web_fetch", "mcp__docs__search"]),
         ).toBeUndefined();
     });
 
     it("requires every expected Verifier tool", () => {
         for (const tool of VERIFIER_TOOLS) {
-            expect(verifierToolSetError(VERIFIER_TOOLS.filter((name) => name !== tool))).toBe(
-                TOOL_SET_ERROR,
+            expect(verifierToolSetErrorMessage(VERIFIER_TOOLS.filter((name) => name !== tool))).toBe(
+                TOOL_SET_ERROR_MESSAGE,
             );
         }
     });
 
     it("rejects denied tools", () => {
         for (const tool of ["powershell", "coo_start_task", "coo_followup_task"]) {
-            expect(verifierToolSetError([...VERIFIER_TOOLS, tool])).toBe(TOOL_SET_ERROR);
+            expect(verifierToolSetErrorMessage([...VERIFIER_TOOLS, tool])).toBe(TOOL_SET_ERROR_MESSAGE);
         }
     });
 });
@@ -147,7 +147,7 @@ describe("createForwardedTools", () => {
             makeCallableTool("deferred_inactive"),
             makeCallableTool("already_present"),
         ];
-        const ctx = makeToolContext(callableTools);
+        const toolContext = makeToolContext(callableTools);
         const source: LeadToolsSource = {
             getActiveTools: () => [
                 "read",
@@ -174,7 +174,7 @@ describe("createForwardedTools", () => {
                 makeToolInfo("mcp__docs__search", { annotations: { readOnlyHint: true } }),
                 makeToolInfo("model_only_active", { exposure: "model-only" }),
             ],
-            getActiveToolContext: () => ctx,
+            getActiveToolContext: () => toolContext,
         };
 
         const forwarded = createForwardedTools(source, {
@@ -190,9 +190,9 @@ describe("createForwardedTools", () => {
         expect(forwarded[0]?.label).toBe("Web Search");
     });
 
-    it("preserves metadata from ctx.tools and getAllTools()", () => {
+    it("preserves metadata from the tool context and getAllTools()", () => {
         const outputSchema = Type.Object({ ok: Type.Boolean() });
-        const infoOutputSchema = Type.Object({ items: Type.Array(Type.String()) });
+        const toolInfoOutputSchema = Type.Object({ items: Type.Array(Type.String()) });
         const prepareArguments = (args: unknown) => args as Record<string, unknown>;
         const searchTool = makeCallableTool("web_search", {
             label: "Web Search",
@@ -206,7 +206,7 @@ describe("createForwardedTools", () => {
             label: "",
             description: "Query docs.",
         });
-        const ctx = makeToolContext([searchTool, mcpTool]);
+        const toolContext = makeToolContext([searchTool, mcpTool]);
         const source: LeadToolsSource = {
             getActiveTools: () => ["web_search", "mcp__docs__query"],
             getAllTools: () => [
@@ -215,12 +215,12 @@ describe("createForwardedTools", () => {
                     annotations: { openWorldHint: true },
                 }),
                 makeToolInfo("mcp__docs__query", {
-                    outputSchema: infoOutputSchema,
+                    outputSchema: toolInfoOutputSchema,
                     namespace: { name: "mcp__docs", aliases: ["docs"], description: "Docs server" },
                     annotations: { readOnlyHint: true },
                 }),
             ],
-            getActiveToolContext: () => ctx,
+            getActiveToolContext: () => toolContext,
         };
 
         const forwarded = createForwardedTools(source);
@@ -242,7 +242,7 @@ describe("createForwardedTools", () => {
             name: "mcp__docs__query",
             label: "mcp__docs__query",
             description: "Query docs.",
-            outputSchema: infoOutputSchema,
+            outputSchema: toolInfoOutputSchema,
             namespace: { name: "mcp__docs", aliases: ["docs"], description: "Docs server" },
             annotations: { readOnlyHint: true },
         });
@@ -299,15 +299,15 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
             },
         );
         const tool = makeCallableTool("web_search");
-        const ctx = makeToolContext([tool], executeTool);
-        const proxy = createForwardedToolDefinition(tool, undefined, () => ctx);
-        const controller = new AbortController();
+        const toolContext = makeToolContext([tool], executeTool);
+        const proxy = createForwardedToolDefinition(tool, undefined, () => toolContext);
+        const abortController = new AbortController();
         const onUpdate = (partial: AgentToolResult<unknown>) => updates.push(partial);
 
-        const result = await proxy.execute(
+        const proxyResult = await proxy.execute(
             "sub-call-1",
             { query: "pi agent" },
-            controller.signal,
+            abortController.signal,
             onUpdate,
             {} as ExtensionToolContext,
         );
@@ -315,23 +315,23 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
         expect(executeTool).toHaveBeenCalledWith(
             "web_search",
             { query: "pi agent" },
-            { signal: controller.signal, onUpdate },
+            { signal: abortController.signal, onUpdate },
         );
         expect(updates).toEqual([
             { content: [{ type: "text", text: "Searching..." }], details: { phase: "running" } },
         ]);
-        expect(result).toEqual({
+        expect(proxyResult).toEqual({
             content: [{ type: "text", text: "Result 1" }],
             details: { count: 1 },
             structuredContent: { results: ["https://example.com"] },
         });
-        expect("usage" in result).toBe(false);
-        expect("terminate" in result).toBe(false);
-        expect("isError" in result).toBe(false);
+        expect("usage" in proxyResult).toBe(false);
+        expect("terminate" in proxyResult).toBe(false);
+        expect("isError" in proxyResult).toBe(false);
     });
 
     it("propagates isError: true even when outcome.result.isError is undefined, and respects afterToolCall overrides", () => {
-        const thrownOutcome = makeOutcome(
+        const thrownOutcome = makeToolCallOutcome(
             "web_search",
             {
                 content: [{ type: "text", text: "DeepSeek API key not found." }],
@@ -345,7 +345,7 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
             isError: true,
         });
 
-        const emptyErrorOutcome = makeOutcome(
+        const emptyErrorOutcome = makeToolCallOutcome(
             "web_fetch",
             {
                 content: [],
@@ -361,7 +361,7 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
             isError: true,
         });
 
-        const clearedErrorOutcome = makeOutcome(
+        const clearedErrorOutcome = makeToolCallOutcome(
             "web_search",
             {
                 content: [{ type: "text", text: "Recovered by hook" }],
@@ -379,21 +379,21 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
     it("returns an aborted error without invoking executeTool when signal is already aborted", async () => {
         const executeTool = vi.fn();
         const tool = makeCallableTool("web_search");
-        const ctx = makeToolContext([tool], executeTool);
-        const proxy = createForwardedToolDefinition(tool, undefined, () => ctx);
-        const controller = new AbortController();
-        controller.abort();
+        const toolContext = makeToolContext([tool], executeTool);
+        const proxy = createForwardedToolDefinition(tool, undefined, () => toolContext);
+        const abortController = new AbortController();
+        abortController.abort();
 
-        const result = await proxy.execute(
+        const proxyResult = await proxy.execute(
             "sub-call-1",
             { query: "aborted" },
-            controller.signal,
+            abortController.signal,
             undefined,
             {} as ExtensionToolContext,
         );
 
         expect(executeTool).not.toHaveBeenCalled();
-        expect(result).toEqual({
+        expect(proxyResult).toEqual({
             content: [{ type: "text", text: "Operation aborted" }],
             details: {},
             isError: true,
@@ -402,28 +402,28 @@ describe("toForwardedToolResult and createForwardedToolDefinition", () => {
 
     it("rejects when no active delegation context is bound and follows context updates across follow-ups", async () => {
         const executeStart = vi.fn(async (name: string) =>
-            makeOutcome(name, { content: [{ type: "text", text: "from start" }], details: { call: 1 } }, false),
+            makeToolCallOutcome(name, { content: [{ type: "text", text: "from start" }], details: { call: 1 } }, false),
         );
         const executeFollowup = vi.fn(async (name: string) =>
-            makeOutcome(name, { content: [{ type: "text", text: "from followup" }], details: { call: 2 } }, false),
+            makeToolCallOutcome(name, { content: [{ type: "text", text: "from followup" }], details: { call: 2 } }, false),
         );
         const tool = makeCallableTool("web_search");
-        const startCtx = makeToolContext([tool], executeStart);
-        const followupCtx = makeToolContext([tool], executeFollowup);
-        const activeCtxRef: { current: ExtensionToolContext | undefined } = { current: startCtx };
+        const startToolContext = makeToolContext([tool], executeStart);
+        const followupToolContext = makeToolContext([tool], executeFollowup);
+        const activeToolContextRef: { current: ExtensionToolContext | undefined } = { current: startToolContext };
 
-        const proxy = createForwardedToolDefinition(tool, undefined, () => activeCtxRef.current);
+        const proxy = createForwardedToolDefinition(tool, undefined, () => activeToolContextRef.current);
 
         const first = await proxy.execute("1", { query: "q1" }, undefined, undefined, {} as ExtensionToolContext);
         expect(first.details).toEqual({ call: 1 });
         expect(executeStart).toHaveBeenCalledTimes(1);
 
-        activeCtxRef.current = undefined;
+        activeToolContextRef.current = undefined;
         await expect(
             proxy.execute("2", { query: "q2" }, undefined, undefined, {} as ExtensionToolContext),
         ).rejects.toThrow('Forwarded tool "web_search" cannot run without an active coo delegation context.');
 
-        activeCtxRef.current = followupCtx;
+        activeToolContextRef.current = followupToolContext;
         const second = await proxy.execute("3", { query: "q3" }, undefined, undefined, {} as ExtensionToolContext);
         expect(second.details).toEqual({ call: 2 });
         expect(executeFollowup).toHaveBeenCalledTimes(1);
@@ -446,13 +446,13 @@ describe("createSubagentSession tool forwarding integration", () => {
         const startExecuteTool = vi.fn(
             async (name: string, args: unknown): Promise<ToolCallOutcome> => {
                 if (name === "web_fetch") {
-                    return makeOutcome(
+                    return makeToolCallOutcome(
                         name,
                         { content: [{ type: "text", text: "HTTP 404" }], details: { status: 404 } },
                         true,
                     );
                 }
-                return makeOutcome(
+                return makeToolCallOutcome(
                     name,
                     {
                         content: [{ type: "text", text: `start:${JSON.stringify(args)}` }],
@@ -464,7 +464,7 @@ describe("createSubagentSession tool forwarding integration", () => {
         );
         const followupExecuteTool = vi.fn(
             async (name: string, args: unknown): Promise<ToolCallOutcome> =>
-                makeOutcome(
+                makeToolCallOutcome(
                     name,
                     {
                         content: [{ type: "text", text: `followup:${JSON.stringify(args)}` }],
@@ -474,9 +474,9 @@ describe("createSubagentSession tool forwarding integration", () => {
                 ),
         );
 
-        const startCtx = makeToolContext([searchTool, fetchTool], startExecuteTool);
-        const followupCtx = makeToolContext([searchTool, fetchTool], followupExecuteTool);
-        const activeCtxRef: { current: ExtensionToolContext | undefined } = { current: startCtx };
+        const startToolContext = makeToolContext([searchTool, fetchTool], startExecuteTool);
+        const followupToolContext = makeToolContext([searchTool, fetchTool], followupExecuteTool);
+        const activeToolContextRef: { current: ExtensionToolContext | undefined } = { current: startToolContext };
         const leadTools: LeadToolsSource = {
             getActiveTools: () => [
                 "read",
@@ -492,11 +492,11 @@ describe("createSubagentSession tool forwarding integration", () => {
                 "web_fetch",
             ],
             getAllTools: () => [makeToolInfo("web_search"), makeToolInfo("web_fetch")],
-            getActiveToolContext: () => activeCtxRef.current,
+            getActiveToolContext: () => activeToolContextRef.current,
         };
 
         const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
-        const config = {
+        const hostConfig = {
             cwd: process.cwd(),
             model: undefined,
             thinkingLevel: "off" as const,
@@ -516,12 +516,12 @@ describe("createSubagentSession tool forwarding integration", () => {
             },
         };
 
-        const workerSession = await createSubagentSession(config, {
+        const workerSession = await createSubagentSession(hostConfig, {
             label: "Worker",
             systemPrompt: WORKER_SYSTEM_PROMPT,
             excludeTools: ["coo_start_task", "coo_followup_task", "powershell", "submit_verdict"],
         });
-        const verifierSession = await createSubagentSession(config, {
+        const verifierSession = await createSubagentSession(hostConfig, {
             label: "Verifier",
             systemPrompt: VERIFIER_SYSTEM_PROMPT,
             excludeTools: ["coo_start_task", "coo_followup_task", "powershell"],
@@ -549,7 +549,7 @@ describe("createSubagentSession tool forwarding integration", () => {
             expect(workerTools).not.toContain("submit_verdict");
 
             const verifierTools = verifierSession.getActiveToolNames();
-            expect(verifierToolSetError(verifierTools)).toBeUndefined();
+            expect(verifierToolSetErrorMessage(verifierTools)).toBeUndefined();
             expect(verifierTools).toEqual(expect.arrayContaining(["web_search", "web_fetch", "submit_verdict"]));
             expect(verifierTools).not.toContain("coo_start_task");
             expect(verifierTools).not.toContain("coo_followup_task");
@@ -558,26 +558,26 @@ describe("createSubagentSession tool forwarding integration", () => {
             expect(workerSession.resourceLoader.getExtensions().extensions).toHaveLength(1);
             expect(verifierSession.resourceLoader.getExtensions().extensions).toHaveLength(1);
 
-            const workerSearch = workerSession.agent.state.tools.find((t) => t.name === "web_search");
-            const verifierFetch = verifierSession.agent.state.tools.find((t) => t.name === "web_fetch");
-            expect(workerSearch).toBeDefined();
-            expect(verifierFetch).toBeDefined();
+            const workerSearchTool = workerSession.agent.state.tools.find((tool) => tool.name === "web_search");
+            const verifierFetchTool = verifierSession.agent.state.tools.find((tool) => tool.name === "web_fetch");
+            expect(workerSearchTool).toBeDefined();
+            expect(verifierFetchTool).toBeDefined();
 
-            const searchResult = await workerSearch!.execute("w-1", { query: "vitest" });
+            const searchResult = await workerSearchTool!.execute("w-1", { query: "vitest" });
             expect(searchResult).toEqual({
                 content: [{ type: "text", text: 'start:{"query":"vitest"}' }],
                 details: { from: "start" },
             });
 
-            const fetchResult = await verifierFetch!.execute("v-1", { url: "https://example.com" });
+            const fetchResult = await verifierFetchTool!.execute("v-1", { url: "https://example.com" });
             expect(fetchResult).toEqual({
                 content: [{ type: "text", text: "HTTP 404" }],
                 details: { status: 404 },
                 isError: true,
             });
 
-            activeCtxRef.current = followupCtx;
-            const followupSearchResult = await workerSearch!.execute("w-2", { query: "follow up" });
+            activeToolContextRef.current = followupToolContext;
+            const followupSearchResult = await workerSearchTool!.execute("w-2", { query: "follow up" });
             expect(followupSearchResult).toEqual({
                 content: [{ type: "text", text: 'followup:{"query":"follow up"}' }],
                 details: { from: "followup" },

@@ -1,7 +1,7 @@
 import { formatActionJournal } from "./action-journal.ts";
-import type { CycleOutcome } from "./orchestrator.ts";
+import type { DelegationOutcome } from "./orchestrator.ts";
 
-function nextStepFor(outcome: CycleOutcome): string {
+function suggestedNextStepFor(outcome: DelegationOutcome): string {
     switch (outcome.status) {
         case "verified_clean":
             return "Re-inspect the workspace and any other changed state to confirm the user's request is satisfied, or call `coo_followup_task` for remaining gaps.";
@@ -16,7 +16,7 @@ function nextStepFor(outcome: CycleOutcome): string {
     }
 }
 
-export function toToolDetails(outcome: CycleOutcome) {
+export function toToolDetails(outcome: DelegationOutcome) {
     return {
         status: outcome.status,
         rounds: outcome.rounds,
@@ -30,7 +30,7 @@ export function toToolDetails(outcome: CycleOutcome) {
     };
 }
 
-export function formatOutcomeForLead(outcome: CycleOutcome): string {
+export function formatOutcomeForLead(outcome: DelegationOutcome): string {
     const sections = [
         [
             "# coo Delegation Result",
@@ -61,7 +61,7 @@ export function formatOutcomeForLead(outcome: CycleOutcome): string {
     if (outcome.changeRequest) {
         sections.push(`## Pending Change Request\n\n${outcome.changeRequest}`);
     }
-    sections.push(`## Suggested Next Step\n\n${nextStepFor(outcome)}`);
+    sections.push(`## Suggested Next Step\n\n${suggestedNextStepFor(outcome)}`);
 
     return sections.join("\n\n");
 }

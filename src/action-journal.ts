@@ -24,13 +24,13 @@ function actionKey(action: WorkerAction): string {
 
 export function dedupeActions(actions: WorkerAction[]): WorkerAction[] {
     const seen = new Set<string>();
-    const kept: WorkerAction[] = [];
+    const keptActions: WorkerAction[] = [];
     for (let index = actions.length - 1; index >= 0; index -= 1) {
         const action = actions[index]!;
         const key = actionKey(action);
         if (seen.has(key)) continue;
         seen.add(key);
-        kept.push(action);
+        keptActions.push(action);
     }
-    return kept.reverse();
+    return keptActions.reverse();
 }

@@ -5,16 +5,16 @@ import {
 } from "./action-journal.ts";
 import type {
     AgentHost,
-    HostAgentOptions,
+    SubagentCallbacks,
     VerifierAgent,
     VerifierReport,
     WorkerAgent,
-    WorkerTurnResult,
+    WorkerPromptResult,
 } from "./agent-host.ts";
 
 const DEFAULT_MAX_ROUNDS = 20;
 
-export type CycleStatus = "verified_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "verification_error";
+export type DelegationStatus = "verified_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "verification_error";
 
 export interface ActiveTaskSession {
     currentTask: string;
@@ -28,8 +28,8 @@ export interface ActiveTaskSession {
     createVerifier: VerifierFactory;
 }
 
-export interface CycleOutcome {
-    status: CycleStatus;
+export interface DelegationOutcome {
+    status: DelegationStatus;
     rounds: number;
     freshPasses: number;
     actions: WorkerAction[];
@@ -40,11 +40,11 @@ export interface CycleOutcome {
     error?: string;
 }
 
-export interface StartTaskParams {
+export interface StartTaskParameters {
     task: string;
 }
 
-export type VerifierFactory = (options?: HostAgentOptions) => Promise<VerifierAgent>;
+export type VerifierFactory = (options?: SubagentCallbacks) => Promise<VerifierAgent>;
 
 export interface InnerLoopOptions {
     maxRounds?: number;
@@ -75,18 +75,18 @@ export function formatFollowupWorkerPrompt(followupInstructions: string): string
 }
 
 function formatVerifierPrompt(
-    kind: "initial" | "followup",
+    passKind: "initial" | "followup",
     actions: WorkerAction[],
     workerTask: string,
     workerOutput: string,
 ): string {
     const header =
-        kind === "followup"
+        passKind === "followup"
             ? "# Follow-Up Verification\nThe Worker responded to your previous review."
             : "# Verification Pass";
 
     const sections = [header];
-    if (kind !== "followup") {
+    if (passKind !== "followup") {
         sections.push(["<worker_task>", workerTask, "</worker_task>"].join("\n"));
     }
     sections.push(
@@ -98,7 +98,7 @@ function formatVerifierPrompt(
         ].join("\n"),
     );
     const actionsLabel =
-        kind === "followup"
+        passKind === "followup"
             ? "Recorded Worker actions in this round:"
             : "Recorded Worker actions:";
     sections.push(
@@ -112,11 +112,11 @@ function formatVerifierPrompt(
     return sections.join("\n\n");
 }
 
-function changeRequestPrompt(changeRequest: string, replacementVerifier: boolean): string {
-    const intro = replacementVerifier
+function changeRequestPrompt(changeRequest: string, isReplacementVerifier: boolean): string {
+    const intro = isReplacementVerifier
         ? "A fresh Verifier (with no prior review history) requested changes:"
         : "The Verifier requested changes:";
-    const guidance = replacementVerifier
+    const guidance = isReplacementVerifier
         ? "Fix valid issues. Do not undo intentional decisions you already justified unless new evidence warrants it; if an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence."
         : "Fix valid issues. If an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence.";
     return [
@@ -145,8 +145,8 @@ function changeRequestFromReport(report: VerifierReport, label: string): string 
     return changeRequest || undefined;
 }
 
-function makeOutcome(
-    status: CycleStatus,
+function makeDelegationOutcome(
+    status: DelegationStatus,
     rounds: number,
     freshPasses: number,
     actions: WorkerAction[],
@@ -155,7 +155,7 @@ function makeOutcome(
     changeRequest: string | undefined,
     warnings: string[],
     error?: string,
-): CycleOutcome {
+): DelegationOutcome {
     return {
         status,
         rounds,
@@ -175,21 +175,21 @@ export async function runInnerWorkerVerifierLoop(
     onStatus?: (message: string) => void,
     signal?: AbortSignal,
     options: InnerLoopOptions = {},
-): Promise<CycleOutcome> {
+): Promise<DelegationOutcome> {
     const maxRounds = Math.max(1, options.maxRounds ?? DEFAULT_MAX_ROUNDS);
     const makeVerifier = options.verifierFactory ?? taskSession.createVerifier;
     taskSession.journal.length = 0;
     taskSession.warnings.length = 0;
     let lastChangeRequest: string | undefined;
-    const finish = (
-        status: CycleStatus,
+    const finishDelegation = (
+        status: DelegationStatus,
         rounds: number,
         freshPasses: number,
         workerOutput: string,
         verifierSummary: string,
         error?: string,
-    ): CycleOutcome =>
-        makeOutcome(
+    ): DelegationOutcome =>
+        makeDelegationOutcome(
             status,
             rounds,
             freshPasses,
@@ -203,13 +203,13 @@ export async function runInnerWorkerVerifierLoop(
 
     let nextWorkerPrompt = initialWorkerPrompt;
     let freshPasses = 0;
-    let verifierRequestedChanges = false;
+    let currentVerifierRequestedChanges = false;
     let lastWorkerOutput = "";
     let verifierSummary = "";
-    const verifierState: { current: VerifierAgent | null } = { current: null };
-    let verifierHasContext = false;
-    const prevOnStatus = taskSession.onStatus;
-    const prevOnActivity = taskSession.onActivity;
+    let currentVerifier: VerifierAgent | null = null;
+    let currentVerifierHasReviewContext = false;
+    const previousOnStatus = taskSession.onStatus;
+    const previousOnActivity = taskSession.onActivity;
     taskSession.onStatus = onStatus;
     taskSession.onActivity = options.onActivity;
     const emitPhase = (message: string) => {
@@ -218,23 +218,27 @@ export async function runInnerWorkerVerifierLoop(
     };
 
     const getVerifier = async (): Promise<VerifierAgent> => {
-        if (verifierState.current) return verifierState.current;
-        const created = await makeVerifier({
+        if (currentVerifier) return currentVerifier;
+        const createdVerifier = await makeVerifier({
             onToolStart: (toolName) => onStatus?.(`Verifier: ${toolName}`),
             onActivity: options.onActivity,
             onWarning: (message) => taskSession.warnings.push(message),
         });
-        verifierState.current = created;
-        verifierHasContext = false;
-        verifierRequestedChanges = false;
-        return created;
+        currentVerifier = createdVerifier;
+        currentVerifierHasReviewContext = false;
+        currentVerifierRequestedChanges = false;
+        return createdVerifier;
+    };
+
+    const disposeCurrentVerifier = (): void => {
+        currentVerifier?.dispose();
+        currentVerifier = null;
     };
 
     const resetVerifier = async (): Promise<VerifierAgent> => {
-        verifierState.current?.dispose();
-        verifierState.current = null;
-        verifierHasContext = false;
-        verifierRequestedChanges = false;
+        disposeCurrentVerifier();
+        currentVerifierHasReviewContext = false;
+        currentVerifierRequestedChanges = false;
         return getVerifier();
     };
 
@@ -243,13 +247,13 @@ export async function runInnerWorkerVerifierLoop(
             throwIfAborted(signal);
 
             emitPhase(`Round ${round}/${maxRounds}: Worker implementing...`);
-            let turn: WorkerTurnResult;
+            let workerResult: WorkerPromptResult;
             try {
-                turn = await taskSession.worker.prompt(nextWorkerPrompt, signal);
+                workerResult = await taskSession.worker.prompt(nextWorkerPrompt, signal);
                 throwIfAborted(signal);
             } catch (error) {
                 if (signal?.aborted) throw error;
-                return finish(
+                return finishDelegation(
                     "worker_error",
                     round,
                     freshPasses,
@@ -258,24 +262,24 @@ export async function runInnerWorkerVerifierLoop(
                     errorText(error),
                 );
             }
-            const workerOutput = turn.text;
+            const workerOutput = workerResult.text;
             lastWorkerOutput = workerOutput;
 
-            const roundActions = turn.actions;
+            const roundActions = workerResult.actions;
             taskSession.journal.push(...roundActions);
-            if (turn.error) {
-                return finish(
+            if (workerResult.error) {
+                return finishDelegation(
                     "worker_error",
                     round,
                     freshPasses,
                     "",
                     verifierSummary,
-                    turn.error,
+                    workerResult.error,
                 );
             }
 
             if (!lastChangeRequest && roundActions.length === 0) {
-                return finish(
+                return finishDelegation(
                     "no_changes",
                     round,
                     freshPasses,
@@ -284,18 +288,18 @@ export async function runInnerWorkerVerifierLoop(
                 );
             }
 
-            const replacementVerifier = !verifierHasContext && Boolean(taskSession.hasReviewed);
+            const isReplacementVerifier = !currentVerifierHasReviewContext && Boolean(taskSession.hasReviewed);
             try {
                 const activeVerifier = await getVerifier();
-                const warmPrompt = formatVerifierPrompt(
-                    verifierHasContext ? "followup" : "initial",
-                    verifierHasContext ? roundActions : taskSession.journal,
+                const verifierPrompt = formatVerifierPrompt(
+                    currentVerifierHasReviewContext ? "followup" : "initial",
+                    currentVerifierHasReviewContext ? roundActions : taskSession.journal,
                     taskSession.currentTask,
                     workerOutput,
                 );
                 emitPhase(`Round ${round}/${maxRounds}: Verifier reviewing...`);
-                const report = await activeVerifier.verify(warmPrompt, signal);
-                verifierHasContext = true;
+                const report = await activeVerifier.verify(verifierPrompt, signal);
+                currentVerifierHasReviewContext = true;
                 throwIfAborted(signal);
 
                 verifierSummary = report.summary?.trim() ?? "";
@@ -304,15 +308,15 @@ export async function runInnerWorkerVerifierLoop(
                 if (changeRequest) {
                     options.onActivity?.(formatActivityEntry("Verifier (changes requested)", changeRequest));
                     lastChangeRequest = changeRequest;
-                    verifierRequestedChanges = true;
-                    nextWorkerPrompt = changeRequestPrompt(changeRequest, replacementVerifier);
+                    currentVerifierRequestedChanges = true;
+                    nextWorkerPrompt = changeRequestPrompt(changeRequest, isReplacementVerifier);
                     continue;
                 }
                 options.onActivity?.(formatActivityEntry("Verifier (clean)", verifierSummary));
                 lastChangeRequest = undefined;
             } catch (error) {
                 if (signal?.aborted) throw error;
-                return finish(
+                return finishDelegation(
                     "verification_error",
                     round,
                     freshPasses,
@@ -322,7 +326,7 @@ export async function runInnerWorkerVerifierLoop(
                 );
             }
 
-            if (verifierRequestedChanges) {
+            if (currentVerifierRequestedChanges) {
                 freshPasses += 1;
                 emitPhase(
                     `Round ${round}/${maxRounds}: Verifier reported clean. Running clean-slate confirmation pass...`,
@@ -338,7 +342,7 @@ export async function runInnerWorkerVerifierLoop(
                         ),
                         signal,
                     );
-                    verifierHasContext = true;
+                    currentVerifierHasReviewContext = true;
                     throwIfAborted(signal);
 
                     verifierSummary = freshReport.summary?.trim() ?? "";
@@ -348,7 +352,7 @@ export async function runInnerWorkerVerifierLoop(
                         options.onActivity?.(
                             formatActivityEntry("Fresh Verifier (changes requested)", freshChangeRequest),
                         );
-                        verifierRequestedChanges = true;
+                        currentVerifierRequestedChanges = true;
                         lastChangeRequest = freshChangeRequest;
                         nextWorkerPrompt = changeRequestPrompt(freshChangeRequest, true);
                         continue;
@@ -357,7 +361,7 @@ export async function runInnerWorkerVerifierLoop(
                     lastChangeRequest = undefined;
                 } catch (error) {
                     if (signal?.aborted) throw error;
-                    return finish(
+                    return finishDelegation(
                         "verification_error",
                         round,
                         freshPasses,
@@ -368,7 +372,7 @@ export async function runInnerWorkerVerifierLoop(
                 }
             }
 
-            return finish(
+            return finishDelegation(
                 "verified_clean",
                 round,
                 freshPasses,
@@ -377,7 +381,7 @@ export async function runInnerWorkerVerifierLoop(
             );
         }
 
-        return finish(
+        return finishDelegation(
             "max_rounds_reached",
             maxRounds,
             freshPasses,
@@ -385,20 +389,20 @@ export async function runInnerWorkerVerifierLoop(
             verifierSummary,
         );
     } finally {
-        verifierState.current?.dispose();
-        taskSession.onStatus = prevOnStatus;
-        taskSession.onActivity = prevOnActivity;
+        disposeCurrentVerifier();
+        taskSession.onStatus = previousOnStatus;
+        taskSession.onActivity = previousOnActivity;
     }
 }
 
 export async function startNewTaskSession(
     host: AgentHost,
-    params: StartTaskParams,
+    parameters: StartTaskParameters,
     signal?: AbortSignal,
     onStatus?: (message: string) => void,
     onActivity?: (message: string) => void,
-): Promise<{ taskSession: ActiveTaskSession; outcome: CycleOutcome }> {
-    const currentTask = params.task;
+): Promise<{ taskSession: ActiveTaskSession; outcome: DelegationOutcome }> {
+    const currentTask = parameters.task;
     throwIfAborted(signal);
 
     onStatus?.("Starting Worker...");
@@ -442,7 +446,7 @@ export async function followupTaskSession(
     signal?: AbortSignal,
     onStatus?: (message: string) => void,
     onActivity?: (message: string) => void,
-): Promise<CycleOutcome> {
+): Promise<DelegationOutcome> {
     taskSession.followupCount += 1;
     taskSession.currentTask = followupInstructions;
     return runInnerWorkerVerifierLoop(

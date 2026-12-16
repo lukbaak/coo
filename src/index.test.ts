@@ -7,12 +7,12 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentHost } from "./agent-host.ts";
-import type { CycleOutcome } from "./orchestrator.ts";
+import type { DelegationOutcome } from "./orchestrator.ts";
 import type { LeadToolsSource } from "./pi-host.ts";
 
 const { createPiHostMock } = vi.hoisted(() => ({
     createPiHostMock: vi.fn<
-        (ctx: ExtensionContext, leadTools?: LeadToolsSource) => Promise<AgentHost>
+        (extensionContext: ExtensionContext, leadTools?: LeadToolsSource) => Promise<AgentHost>
     >(),
 }));
 
@@ -43,7 +43,7 @@ describe("cooExtension", () => {
             "coo_start_task",
             "coo_followup_task",
         ];
-        const pi = {
+        const extensionApi = {
             registerTool: (tool: ToolDefinition<any, any, any>) => {
                 tools.set(tool.name, tool);
             },
@@ -57,7 +57,7 @@ describe("cooExtension", () => {
             },
         } as unknown as ExtensionAPI;
 
-        cooExtension(pi);
+        cooExtension(extensionApi);
         const sessionStart = handlers.get("session_start");
         expect(sessionStart).toBeDefined();
         await sessionStart!({}, { hasUI: false } as ExtensionContext);
@@ -96,7 +96,7 @@ describe("cooExtension", () => {
         const tools = new Map<string, ToolDefinition<any, any, any>>();
         const activeTools = ["read", "web_search", "coo_start_task", "coo_followup_task"];
         const allTools = [{ name: "web_search" }, { name: "coo_start_task" }, { name: "coo_followup_task" }];
-        const pi = {
+        const extensionApi = {
             registerTool: (tool: ToolDefinition<any, any, any>) => {
                 tools.set(tool.name, tool);
             },
@@ -108,19 +108,19 @@ describe("cooExtension", () => {
             setActiveTools: () => {},
         } as unknown as ExtensionAPI;
 
-        cooExtension(pi);
+        cooExtension(extensionApi);
 
-        const observedWorkerCtx: Array<ExtensionToolContext | undefined> = [];
-        const observedVerifierCtx: Array<ExtensionToolContext | undefined> = [];
+        const observedWorkerToolContexts: Array<ExtensionToolContext | undefined> = [];
+        const observedVerifierToolContexts: Array<ExtensionToolContext | undefined> = [];
         let capturedLeadTools: LeadToolsSource | undefined;
         let workerDisposed = false;
 
-        createPiHostMock.mockImplementation(async (_ctx, leadTools) => {
+        createPiHostMock.mockImplementation(async (_extensionContext, leadTools) => {
             capturedLeadTools = leadTools;
             return {
                 createWorker: async () => ({
                     async prompt() {
-                        observedWorkerCtx.push(leadTools?.getActiveToolContext());
+                        observedWorkerToolContexts.push(leadTools?.getActiveToolContext());
                         return {
                             text: "updated",
                             actions: [{ kind: "write", path: "src/a.ts" }],
@@ -132,7 +132,7 @@ describe("cooExtension", () => {
                 }),
                 createVerifier: async () => ({
                     async verify() {
-                        observedVerifierCtx.push(leadTools?.getActiveToolContext());
+                        observedVerifierToolContexts.push(leadTools?.getActiveToolContext());
                         return { summary: "clean" };
                     },
                     dispose() {},
@@ -140,19 +140,19 @@ describe("cooExtension", () => {
             };
         });
 
-        const startCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
-        const followupCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const startToolContext = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const followupToolContext = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
 
         const startTool = tools.get("coo_start_task")!;
         const followupTool = tools.get("coo_followup_task")!;
 
-        await startTool.execute("call-1", { task: "Do task" }, undefined, undefined, startCtx);
+        await startTool.execute("call-1", { task: "Do task" }, undefined, undefined, startToolContext);
 
         expect(capturedLeadTools).toBeDefined();
         expect(capturedLeadTools?.getActiveTools()).toEqual(activeTools);
         expect(capturedLeadTools?.getAllTools()).toEqual(allTools);
-        expect(observedWorkerCtx).toEqual([startCtx]);
-        expect(observedVerifierCtx).toEqual([startCtx]);
+        expect(observedWorkerToolContexts).toEqual([startToolContext]);
+        expect(observedVerifierToolContexts).toEqual([startToolContext]);
         expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
 
         await followupTool.execute(
@@ -160,11 +160,11 @@ describe("cooExtension", () => {
             { followupInstructions: "Refine task" },
             undefined,
             undefined,
-            followupCtx,
+            followupToolContext,
         );
 
-        expect(observedWorkerCtx).toEqual([startCtx, followupCtx]);
-        expect(observedVerifierCtx).toEqual([startCtx, followupCtx]);
+        expect(observedWorkerToolContexts).toEqual([startToolContext, followupToolContext]);
+        expect(observedVerifierToolContexts).toEqual([startToolContext, followupToolContext]);
         expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
         expect(workerDisposed).toBe(false);
 
@@ -179,14 +179,14 @@ describe("cooExtension", () => {
                 { followupInstructions: "After settle" },
                 undefined,
                 undefined,
-                followupCtx,
+                followupToolContext,
             ),
         ).rejects.toThrow("No active Worker session. Call coo_start_task first.");
     });
 
     it("clears the active ExtensionToolContext when coo_followup_task aborts or throws", async () => {
         const tools = new Map<string, ToolDefinition<any, any, any>>();
-        const pi = {
+        const extensionApi = {
             registerTool: (tool: ToolDefinition<any, any, any>) => {
                 tools.set(tool.name, tool);
             },
@@ -196,13 +196,13 @@ describe("cooExtension", () => {
             setActiveTools: () => {},
         } as unknown as ExtensionAPI;
 
-        cooExtension(pi);
+        cooExtension(extensionApi);
 
         let capturedLeadTools: LeadToolsSource | undefined;
         let disposed = false;
         let callCount = 0;
 
-        createPiHostMock.mockImplementation(async (_ctx, leadTools) => {
+        createPiHostMock.mockImplementation(async (_extensionContext, leadTools) => {
             capturedLeadTools = leadTools;
             return {
                 createWorker: async () => ({
@@ -226,12 +226,12 @@ describe("cooExtension", () => {
             };
         });
 
-        const startCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
-        const followupCtx = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const startToolContext = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
+        const followupToolContext = { hasUI: false, mode: "interactive" } as unknown as ExtensionToolContext;
         const abortController = new AbortController();
         abortController.abort();
 
-        await tools.get("coo_start_task")!.execute("call-1", { task: "Start" }, undefined, undefined, startCtx);
+        await tools.get("coo_start_task")!.execute("call-1", { task: "Start" }, undefined, undefined, startToolContext);
         expect(capturedLeadTools?.getActiveToolContext()).toBeUndefined();
 
         await expect(
@@ -240,7 +240,7 @@ describe("cooExtension", () => {
                 { followupInstructions: "Aborted followup" },
                 abortController.signal,
                 undefined,
-                followupCtx,
+                followupToolContext,
             ),
         ).rejects.toThrow("coo_followup_task failed: Task aborted.");
 
@@ -249,22 +249,22 @@ describe("cooExtension", () => {
     });
 
     it("writes headless activity to stderr line by line", () => {
-        const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+        const stderrWrite = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         try {
             writeHeadlessActivity("Worker: first\nsecond");
-            expect(write.mock.calls.map(([chunk]) => String(chunk))).toEqual([
+            expect(stderrWrite.mock.calls.map(([chunk]) => String(chunk))).toEqual([
                 "[coo] Worker: first\n",
                 "[coo] second\n",
             ]);
         } finally {
-            write.mockRestore();
+            stderrWrite.mockRestore();
         }
     });
 
     it("notifies the UI or logs to stderr on worker and verification errors", () => {
         const notify = vi.fn();
-        const uiCtx = { hasUI: true, ui: { notify } } as unknown as ExtensionContext;
-        const base: Omit<CycleOutcome, "status" | "error"> = {
+        const uiExtensionContext = { hasUI: true, ui: { notify } } as unknown as ExtensionContext;
+        const baseOutcome: Omit<DelegationOutcome, "status" | "error"> = {
             rounds: 1,
             freshPasses: 0,
             actions: [],
@@ -273,26 +273,26 @@ describe("cooExtension", () => {
             warnings: [],
         };
 
-        reportDelegationFailure(uiCtx, { ...base, status: "verified_clean" });
+        reportDelegationFailure(uiExtensionContext, { ...baseOutcome, status: "verified_clean" });
         expect(notify).not.toHaveBeenCalled();
 
-        reportDelegationFailure(uiCtx, {
-            ...base,
+        reportDelegationFailure(uiExtensionContext, {
+            ...baseOutcome,
             status: "verification_error",
             error: "provider unavailable",
         });
         expect(notify).toHaveBeenCalledWith("coo: Verifier failed: provider unavailable", "error");
 
-        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         try {
             reportDelegationFailure({ hasUI: false } as ExtensionContext, {
-                ...base,
+                ...baseOutcome,
                 status: "worker_error",
                 error: "timeout",
             });
-            expect(errorSpy).toHaveBeenCalledWith("[coo] Worker failed: timeout");
+            expect(consoleErrorSpy).toHaveBeenCalledWith("[coo] Worker failed: timeout");
         } finally {
-            errorSpy.mockRestore();
+            consoleErrorSpy.mockRestore();
         }
     });
 
@@ -300,19 +300,19 @@ describe("cooExtension", () => {
         const theme = {
             fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
         } as unknown as Theme;
-        const makeContext = (isError = false) =>
+        const makeRenderContext = (isError = false) =>
             ({
                 isError,
                 keyHint: (_binding: string, desc: string) => `[ctrl+o ${desc}]`,
             }) as unknown as Parameters<typeof renderCooToolResult>[3];
-        const lines = Array.from({ length: 14 }, (_, index) => `line ${index + 1}`);
-        const result = { content: [{ type: "text" as const, text: lines.join("\n") }], details: undefined };
+        const sourceLines = Array.from({ length: 14 }, (_, index) => `line ${index + 1}`);
+        const toolResult = { content: [{ type: "text" as const, text: sourceLines.join("\n") }], details: undefined };
 
         const partialCollapsed = renderCooToolResult(
-            result,
+            toolResult,
             { isPartial: true, expanded: false },
             theme,
-            makeContext(),
+            makeRenderContext(),
         ).render(80);
         expect(partialCollapsed[0]).toContain("4 earlier lines");
         expect(partialCollapsed[0]).toContain("ctrl+o to expand");
@@ -320,20 +320,20 @@ describe("cooExtension", () => {
         expect(partialCollapsed[partialCollapsed.length - 1]).toContain("line 14");
 
         const partialExpanded = renderCooToolResult(
-            result,
+            toolResult,
             { isPartial: true, expanded: true },
             theme,
-            makeContext(),
+            makeRenderContext(),
         ).render(80);
         expect(partialExpanded).toHaveLength(14);
         expect(partialExpanded[0]).toContain("line 1");
         expect(partialExpanded[13]).toContain("line 14");
 
         const finishedCollapsed = renderCooToolResult(
-            result,
+            toolResult,
             { isPartial: false, expanded: false },
             theme,
-            makeContext(),
+            makeRenderContext(),
         ).render(80);
         expect(finishedCollapsed[0]).toContain("line 1");
         expect(finishedCollapsed[9]).toContain("line 10");
@@ -343,7 +343,7 @@ describe("cooExtension", () => {
             { content: [{ type: "text", text: "boom" }], details: undefined },
             { isPartial: false, expanded: false },
             theme,
-            makeContext(true),
+            makeRenderContext(true),
         ).render(80);
         expect(errorLines.map((line) => line.trimEnd())).toEqual(["<error>boom</error>"]);
         expect(
@@ -351,7 +351,7 @@ describe("cooExtension", () => {
                 { content: [], details: undefined },
                 { isPartial: true, expanded: false },
                 theme,
-                makeContext(),
+                makeRenderContext(),
             ).render(80),
         ).toEqual([]);
     });

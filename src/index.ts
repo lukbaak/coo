@@ -14,7 +14,7 @@ import {
     followupTaskSession,
     startNewTaskSession,
     type ActiveTaskSession,
-    type CycleOutcome,
+    type DelegationOutcome,
 } from "./orchestrator.ts";
 import { createPiHost } from "./pi-host.ts";
 import { LEAD_SYSTEM_SECTION } from "./prompts.ts";
@@ -33,11 +33,14 @@ export function writeHeadlessActivity(message: string): void {
     }
 }
 
-export function reportDelegationFailure(ctx: ExtensionContext, outcome: CycleOutcome): void {
+export function reportDelegationFailure(
+    extensionContext: ExtensionContext,
+    outcome: DelegationOutcome,
+): void {
     if (outcome.status !== "worker_error" && outcome.status !== "verification_error") return;
     const label = outcome.status === "worker_error" ? "Worker failed" : "Verifier failed";
     const detail = outcome.error?.trim() ? `: ${outcome.error.trim()}` : ".";
-    if (ctx.hasUI) ctx.ui.notify(`coo: ${label}${detail}`, "error");
+    if (extensionContext.hasUI) extensionContext.ui.notify(`coo: ${label}${detail}`, "error");
     else console.error(`[coo] ${label}${detail}`);
 }
 
@@ -47,7 +50,7 @@ export function renderCooToolResult(
     result: AgentToolResult<unknown>,
     options: ToolRenderResultOptions,
     theme: Theme,
-    context: ToolRenderContext,
+    renderContext: ToolRenderContext,
 ) {
     const normalizedText = result.content
         .filter((part): part is { type: "text"; text: string } => part.type === "text")
@@ -56,7 +59,7 @@ export function renderCooToolResult(
         .replace(/\r\n/g, "\n")
         .replace(/\r/g, "")
         .replace(/\t/g, "   ");
-    const color = context.isError ? "error" : "toolOutput";
+    const color = renderContext.isError ? "error" : "toolOutput";
     const styledText = normalizedText
         ? normalizedText
               .split("\n")
@@ -64,98 +67,98 @@ export function renderCooToolResult(
               .join("\n")
         : "";
     const previewAnchor = options.isPartial ? "end" : "start";
-    let cachedWidth: number | undefined;
-    let cachedLines: string[] | undefined;
+    let cachedRenderWidth: number | undefined;
+    let cachedRenderedLines: string[] | undefined;
 
     return {
         render(width: number): string[] {
             if (!styledText || width <= 0) return [];
-            if (cachedLines !== undefined && cachedWidth === width) return cachedLines;
+            if (cachedRenderedLines !== undefined && cachedRenderWidth === width) return cachedRenderedLines;
             if (options.expanded) {
-                cachedLines = [
+                cachedRenderedLines = [
                     ...truncateToVisualLines(styledText, Number.POSITIVE_INFINITY, width, 0, "start").visualLines,
                 ];
             } else {
                 const preview = truncateToVisualLines(styledText, RESULT_PREVIEW_LINES, width, 0, previewAnchor);
-                const lines = [...preview.visualLines];
+                const previewLines = [...preview.visualLines];
                 if (preview.skippedCount > 0) {
-                    const label =
+                    const truncationLabel =
                         previewAnchor === "end"
                             ? `... (${preview.skippedCount} earlier lines,`
                             : `... (${preview.skippedCount} more lines,`;
-                    const hintText = `${theme.fg("muted", label)} ${context.keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`;
+                    const hintText = `${theme.fg("muted", truncationLabel)} ${renderContext.keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`;
                     const hintLine = truncateToVisualLines(hintText, 1, width, 0, "start").visualLines[0] ?? "";
                     if (hintLine) {
-                        if (previewAnchor === "end") lines.unshift(hintLine);
-                        else lines.push(hintLine);
+                        if (previewAnchor === "end") previewLines.unshift(hintLine);
+                        else previewLines.push(hintLine);
                     }
                 }
-                cachedLines = lines;
+                cachedRenderedLines = previewLines;
             }
-            cachedWidth = width;
-            return cachedLines;
+            cachedRenderWidth = width;
+            return cachedRenderedLines;
         },
         invalidate(): void {
-            cachedWidth = undefined;
-            cachedLines = undefined;
+            cachedRenderWidth = undefined;
+            cachedRenderedLines = undefined;
         },
     };
 }
 
-export default function cooExtension(pi: ExtensionAPI): void {
-    let activeTask: ActiveTaskSession | null = null;
+export default function cooExtension(extensionApi: ExtensionAPI): void {
+    let activeTaskSession: ActiveTaskSession | null = null;
     let activeToolContextHandle: { current: ExtensionToolContext | undefined } | null = null;
     let delegationInFlight = false;
 
-    function setStatus(ctx: ExtensionContext, text: string | undefined): void {
-        if (ctx.hasUI) ctx.ui.setStatus("coo", text);
+    function setStatus(extensionContext: ExtensionContext, text: string | undefined): void {
+        if (extensionContext.hasUI) extensionContext.ui.setStatus("coo", text);
     }
 
-    function setOutcomeStatus(ctx: ExtensionContext, outcome: CycleOutcome): void {
-        if (outcome.status === "worker_error") setStatus(ctx, "coo: worker failed — awaiting Lead");
-        else if (outcome.status === "verification_error") setStatus(ctx, "coo: verifier failed — awaiting Lead");
-        else setStatus(ctx, "coo: awaiting Lead sign-off");
+    function setOutcomeStatus(extensionContext: ExtensionContext, outcome: DelegationOutcome): void {
+        if (outcome.status === "worker_error") setStatus(extensionContext, "coo: worker failed — awaiting Lead");
+        else if (outcome.status === "verification_error") setStatus(extensionContext, "coo: verifier failed — awaiting Lead");
+        else setStatus(extensionContext, "coo: awaiting Lead sign-off");
     }
 
-    function clearActiveTask(ctx?: ExtensionContext): void {
-        const task = activeTask;
+    function clearActiveTaskSession(extensionContext?: ExtensionContext): void {
+        const taskSession = activeTaskSession;
         const toolContextHandle = activeToolContextHandle;
-        activeTask = null;
+        activeTaskSession = null;
         activeToolContextHandle = null;
         if (toolContextHandle) toolContextHandle.current = undefined;
-        if (task) {
+        if (taskSession) {
             try {
-                task.worker.dispose();
+                taskSession.worker.dispose();
             } catch {
             }
         }
-        if (ctx) setStatus(ctx, undefined);
+        if (extensionContext) setStatus(extensionContext, undefined);
     }
 
     function createDelegationCallbacks(
-        ctx: ExtensionContext,
+        extensionContext: ExtensionContext,
         statusPrefix: string,
         onUpdate: AgentToolUpdateCallback<unknown> | undefined,
     ) {
-        const activityLog: string[] = [];
+        const activityLines: string[] = [];
         const onStatus = (message: string) => {
-            setStatus(ctx, `${statusPrefix}: ${message}`);
+            setStatus(extensionContext, `${statusPrefix}: ${message}`);
         };
         const onActivity = (message: string) => {
-            const trimmed = message.trim();
-            if (!trimmed) return;
-            if (ctx.mode === "print") writeHeadlessActivity(trimmed);
+            const trimmedMessage = message.trim();
+            if (!trimmedMessage) return;
+            if (extensionContext.mode === "print") writeHeadlessActivity(trimmedMessage);
             if (!onUpdate) return;
-            activityLog.push(trimmed);
+            activityLines.push(trimmedMessage);
             onUpdate({
-                content: [{ type: "text", text: activityLog.join("\n") }],
+                content: [{ type: "text", text: activityLines.join("\n") }],
                 details: undefined,
             });
         };
         return { onStatus, onActivity };
     }
 
-    pi.registerTool({
+    extensionApi.registerTool({
         name: "coo_start_task",
         label: "Start Task",
         description:
@@ -173,42 +176,42 @@ export default function cooExtension(pi: ExtensionAPI): void {
             { additionalProperties: false },
         ),
         renderResult: renderCooToolResult,
-        async execute(_toolCallId, params, signal, onUpdate, ctx) {
-            if (!params.task.trim()) {
+        async execute(_toolCallId, parameters, signal, onUpdate, extensionToolContext) {
+            if (!parameters.task.trim()) {
                 throw new Error("Task brief must not be empty.");
             }
             if (delegationInFlight) {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
             delegationInFlight = true;
-            const toolContextHandle: { current: ExtensionToolContext | undefined } = { current: ctx };
+            const toolContextHandle: { current: ExtensionToolContext | undefined } = { current: extensionToolContext };
             try {
-                clearActiveTask(ctx);
-                const { onStatus, onActivity } = createDelegationCallbacks(ctx, "coo", onUpdate);
-                const host = await createPiHost(ctx, {
-                    getActiveTools: () => pi.getActiveTools(),
-                    getAllTools: () => pi.getAllTools(),
+                clearActiveTaskSession(extensionToolContext);
+                const { onStatus, onActivity } = createDelegationCallbacks(extensionToolContext, "coo", onUpdate);
+                const agentHost = await createPiHost(extensionToolContext, {
+                    getActiveTools: () => extensionApi.getActiveTools(),
+                    getAllTools: () => extensionApi.getAllTools(),
                     getActiveToolContext: () => toolContextHandle.current,
                 });
                 const { taskSession, outcome } = await startNewTaskSession(
-                    host,
+                    agentHost,
                     {
-                        task: params.task,
+                        task: parameters.task,
                     },
                     signal,
                     onStatus,
                     onActivity,
                 );
-                activeTask = taskSession;
+                activeTaskSession = taskSession;
                 activeToolContextHandle = toolContextHandle;
-                reportDelegationFailure(ctx, outcome);
-                setOutcomeStatus(ctx, outcome);
+                reportDelegationFailure(extensionToolContext, outcome);
+                setOutcomeStatus(extensionToolContext, outcome);
                 return {
                     content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),
                 };
             } catch (error) {
-                clearActiveTask(ctx);
+                clearActiveTaskSession(extensionToolContext);
                 throw new Error(`coo_start_task failed: ${errorText(error)}`, { cause: error });
             } finally {
                 toolContextHandle.current = undefined;
@@ -217,7 +220,7 @@ export default function cooExtension(pi: ExtensionAPI): void {
         },
     });
 
-    pi.registerTool({
+    extensionApi.registerTool({
         name: "coo_followup_task",
         label: "Follow Up Task",
         description:
@@ -235,41 +238,41 @@ export default function cooExtension(pi: ExtensionAPI): void {
             { additionalProperties: false },
         ),
         renderResult: renderCooToolResult,
-        async execute(_toolCallId, params, signal, onUpdate, ctx) {
-            if (!params.followupInstructions.trim()) {
+        async execute(_toolCallId, parameters, signal, onUpdate, extensionToolContext) {
+            if (!parameters.followupInstructions.trim()) {
                 throw new Error("Follow-up instructions must not be empty.");
             }
             if (delegationInFlight) {
                 throw new Error("A delegation is already running; run one task at a time.");
             }
-            const task = activeTask;
+            const taskSession = activeTaskSession;
             const toolContextHandle = activeToolContextHandle;
-            if (!task || !toolContextHandle) {
+            if (!taskSession || !toolContextHandle) {
                 throw new Error("No active Worker session. Call coo_start_task first.");
             }
             delegationInFlight = true;
-            toolContextHandle.current = ctx;
+            toolContextHandle.current = extensionToolContext;
             try {
                 const { onStatus, onActivity } = createDelegationCallbacks(
-                    ctx,
-                    `coo (followup ${task.followupCount + 1})`,
+                    extensionToolContext,
+                    `coo (followup ${taskSession.followupCount + 1})`,
                     onUpdate,
                 );
                 const outcome = await followupTaskSession(
-                    task,
-                    params.followupInstructions,
+                    taskSession,
+                    parameters.followupInstructions,
                     signal,
                     onStatus,
                     onActivity,
                 );
-                reportDelegationFailure(ctx, outcome);
-                setOutcomeStatus(ctx, outcome);
+                reportDelegationFailure(extensionToolContext, outcome);
+                setOutcomeStatus(extensionToolContext, outcome);
                 return {
                     content: [{ type: "text", text: formatOutcomeForLead(outcome) }],
                     details: toToolDetails(outcome),
                 };
             } catch (error) {
-                clearActiveTask(ctx);
+                clearActiveTaskSession(extensionToolContext);
                 throw new Error(`coo_followup_task failed: ${errorText(error)}`, { cause: error });
             } finally {
                 toolContextHandle.current = undefined;
@@ -278,32 +281,32 @@ export default function cooExtension(pi: ExtensionAPI): void {
         },
     });
 
-    pi.on("session_start", async (_event, ctx) => {
-        clearActiveTask();
-        const activeTools = new Set(pi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
-        const availableTools = new Set(pi.getAllTools().map((tool) => tool.name));
+    extensionApi.on("session_start", async (_event, extensionContext) => {
+        clearActiveTaskSession();
+        const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
+        const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
         for (const name of ["coo_start_task", "coo_followup_task"]) {
             if (availableTools.has(name)) activeTools.add(name);
         }
-        pi.setActiveTools([...activeTools]);
-        setStatus(ctx, "coo: lead");
+        extensionApi.setActiveTools([...activeTools]);
+        setStatus(extensionContext, "coo: lead");
     });
 
-    pi.on("before_agent_start", async (event) => {
+    extensionApi.on("before_agent_start", async (event) => {
         event.systemPromptOptions.sections.coo_lead = LEAD_SYSTEM_SECTION;
     });
 
-    pi.on("agent_settled", async (_event, ctx) => {
-        clearActiveTask();
-        setStatus(ctx, "coo: lead");
+    extensionApi.on("agent_settled", async (_event, extensionContext) => {
+        clearActiveTaskSession();
+        setStatus(extensionContext, "coo: lead");
     });
 
-    pi.on("session_tree", async (_event, ctx) => {
-        clearActiveTask();
-        setStatus(ctx, "coo: lead");
+    extensionApi.on("session_tree", async (_event, extensionContext) => {
+        clearActiveTaskSession();
+        setStatus(extensionContext, "coo: lead");
     });
 
-    pi.on("session_shutdown", async () => {
-        clearActiveTask();
+    extensionApi.on("session_shutdown", async () => {
+        clearActiveTaskSession();
     });
 }
