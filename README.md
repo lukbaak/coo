@@ -27,10 +27,10 @@ When meaningful implementation choices are unresolved, the Lead asks you to deci
 
 ## How it works
 
-- The Lead owns the user conversation and final judgment, re-inspects the workspace and other state after each delegation, and surfaces notable choices and alternatives to the user.
+- The Lead owns the user conversation and final judgment and re-inspects the workspace and other state after each delegation.
 - The Worker implements the task and follow-up requests and keeps context across rounds. `coo_continue_task` sends a follow-up brief that replaces the active brief; an initial round with no write, edit, or bash actions is `no_changes`, and when multiple reasonable options exist, the Worker implements the best fit for the task and codebase and records the chosen option and alternatives in its latest response.
 - The Verifier independently reviews the Worker's result against the active brief and applicable project instructions, then requests fixes or returns a clean verdict. A clean verdict after changes triggers a clean-slate confirmation pass; the Verifier accepts sound choices among reasonable options and carries notable choices, alternatives, and other observations into its clean report for the Lead.
-- All three agents load skills and project context. The Worker and Verifier run with `noExtensions: true`, so extensions and MCP servers are not loaded per subagent, and active callable non-builtin Lead tools are forwarded to both through the Lead session's tool pipeline.
+- All three agents load skills and project context. Worker and Verifier sessions do not load extensions or MCP servers, while active Lead tools are forwarded to them.
 
 ## Boundaries
 

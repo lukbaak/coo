@@ -48,7 +48,7 @@ Pi resolves `prompt()` after an error, so callers inspect tracked assistant `tur
 
 ## Verifier verdict and session lifecycle
 
-A later `submit_verdict` call replaces an earlier batched or premature verdict; only the final report from the verification pass is returned. A missing `submit_verdict` call triggers one recovery prompt so a Verifier that omitted the call can still deliver a structured review; a second miss is treated as a verification failure to avoid retrying indefinitely. A valid verdict ends the current turn while keeping the Verifier session warm for the next pass so review context stays available. A clean verdict from a Verifier session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Verifier session so prior review context cannot mask defects in the new pass.
+A later `submit_verdict` call replaces an earlier batched or premature verdict so a premature call cannot pin the final report. A missing `submit_verdict` call triggers one recovery prompt so a Verifier that omitted the call can still deliver a structured review; a second miss is treated as a verification failure to avoid retrying indefinitely. A valid verdict ends the current turn while keeping the Verifier session warm for the next pass so review context stays available. A clean verdict from a Verifier session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Verifier session so prior review context cannot mask defects in the new pass.
 
 ## Worker and task lifecycle
 
