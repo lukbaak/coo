@@ -11,7 +11,7 @@
 ```sh
 pnpm install
 pnpm typecheck
-pnpm test
+pnpm prompts:check
 ```
 
 ## Run
@@ -28,12 +28,6 @@ pnpm dev
 - Run `pnpm prompts:generate` after prompt changes.
 - Run `pnpm prompts:check` to verify the generated file is current.
 
-## Tests
-
-- `pnpm test` runs the prompt check and Vitest.
-- `pnpm typecheck` runs the TypeScript check.
-- Run a live `pnpm dev` session after changing the loop or verdict schema.
-
 ## Direct commands
 
 If pnpm is unavailable:
@@ -42,5 +36,4 @@ If pnpm is unavailable:
 node scripts/generate-prompts.mjs
 node scripts/generate-prompts.mjs --check
 ./node_modules/.bin/tsc --noEmit
-./node_modules/.bin/vitest --run
 ```

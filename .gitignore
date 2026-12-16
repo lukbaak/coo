@@ -1,4 +1,5 @@
 # Custom
 .local/
 /.agents/tmp/coo/
+/.tmp/
 /node_modules/

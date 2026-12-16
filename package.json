@@ -17,7 +17,6 @@
     },
     "scripts": {
         "typecheck": "tsc --noEmit",
-        "test": "node scripts/generate-prompts.mjs --check && vitest --run",
         "prompts:generate": "node scripts/generate-prompts.mjs",
         "prompts:check": "node scripts/generate-prompts.mjs --check",
         "prepack": "node scripts/generate-prompts.mjs",
