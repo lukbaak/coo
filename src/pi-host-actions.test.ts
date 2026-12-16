@@ -135,7 +135,9 @@ describe("submit_verdict schema and mapping", () => {
 });
 
 describe("activityFromSessionEvent", () => {
-    it("formats tool_execution_start events with the agent label", () => {
+    const now = new Date("2026-12-15T23:27:45.000Z");
+
+    it("formats tool_execution_start events with a timestamp and agent label", () => {
         const event = {
             type: "tool_execution_start",
             toolCallId: "call-1",
@@ -143,8 +145,102 @@ describe("activityFromSessionEvent", () => {
             args: {},
         } as unknown as AgentSessionEvent;
 
-        expect(activityFromSessionEvent("Worker", event)).toBe("Worker: read");
-        expect(activityFromSessionEvent("Verifier", event)).toBe("Verifier: read");
+        expect(activityFromSessionEvent("Worker", event, now)).toBe(
+            "[23:27:45Z] Worker: read",
+        );
+        expect(activityFromSessionEvent("Verifier", event, now)).toBe(
+            "[23:27:45Z] Verifier: read",
+        );
+    });
+
+    it("formats activity timestamps as UTC HH:MM:SSZ", () => {
+        const event = {
+            type: "tool_execution_start",
+            toolCallId: "call-1",
+            toolName: "read",
+            args: {},
+        } as unknown as AgentSessionEvent;
+
+        expect(
+            activityFromSessionEvent("Worker", event, new Date("2026-12-16T00:05:09.999Z")),
+        ).toBe("[00:05:09Z] Worker: read");
+        expect(activityFromSessionEvent("Worker", event, now)).toMatch(
+            /^\[\d{2}:\d{2}:\d{2}Z\] Worker: read$/,
+        );
+
+        const localTime = new Date(2026, 11, 15, 23, 27, 45);
+        const utc = [
+            localTime.getUTCHours(),
+            localTime.getUTCMinutes(),
+            localTime.getUTCSeconds(),
+        ]
+            .map((part) => String(part).padStart(2, "0"))
+            .join(":");
+        expect(activityFromSessionEvent("Worker", event, localTime)).toBe(
+            `[${utc}Z] Worker: read`,
+        );
+    });
+
+    it("includes the full bash command without truncation", () => {
+        const command = "npm run validate -- --flag " + "x".repeat(300);
+        const event = {
+            type: "tool_execution_start",
+            toolCallId: "call-1",
+            toolName: "bash",
+            args: { command },
+        } as unknown as AgentSessionEvent;
+
+        expect(activityFromSessionEvent("Worker", event, now)).toBe(
+            `[23:27:45Z] Worker: bash — ${command}`,
+        );
+    });
+
+    it("formats tool_execution_end events with duration and error state", () => {
+        const finished = {
+            type: "tool_execution_end",
+            toolCallId: "call-1",
+            toolName: "bash",
+            result: {},
+            isError: false,
+            durationMs: 1500,
+        } as unknown as AgentSessionEvent;
+
+        expect(activityFromSessionEvent("Worker", finished, now)).toBe(
+            "[23:27:45Z] Worker: bash finished in 1.5s",
+        );
+
+        const failed = { ...finished, isError: true, durationMs: 250 };
+        expect(activityFromSessionEvent("Worker", failed, now)).toBe(
+            "[23:27:45Z] Worker: bash finished in 250ms (error)",
+        );
+    });
+
+    it("rounds duration boundaries without overflowing units", () => {
+        const endEvent = (durationMs: number) =>
+            ({
+                type: "tool_execution_end",
+                toolCallId: "call-1",
+                toolName: "bash",
+                result: {},
+                isError: false,
+                durationMs,
+            }) as unknown as AgentSessionEvent;
+
+        const cases: Array<[number, string]> = [
+            [999, "999ms"],
+            [999.6, "1.0s"],
+            [59_949, "59.9s"],
+            [59_960, "1m0s"],
+            [60_000, "1m0s"],
+            [119_400, "1m59s"],
+            [119_600, "2m0s"],
+        ];
+
+        for (const [durationMs, expected] of cases) {
+            expect(activityFromSessionEvent("Worker", endEvent(durationMs), now)).toBe(
+                `[23:27:45Z] Worker: bash finished in ${expected}`,
+            );
+        }
     });
 
     it("formats completed single-line and multi-line assistant messages and skips non-text parts", () => {

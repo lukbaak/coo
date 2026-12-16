@@ -39,9 +39,10 @@ export function formatOutcomeForLead(outcome: CycleOutcome): string {
     const sections = [
         [
             "# coo Delegation Result",
+            "",
             `Status: ${outcome.status}`,
         ].join("\n"),
-        `## Worker Actions\n${formatActionJournal(outcome.actions)}`,
+        `## Worker Actions\n\n${formatActionJournal(outcome.actions)}`,
     ];
 
     if (
@@ -50,22 +51,22 @@ export function formatOutcomeForLead(outcome: CycleOutcome): string {
             outcome.status === "verification_error") &&
         outcome.workerOutput.trim()
     ) {
-        sections.push(`## Worker Output\n${outcome.workerOutput}`);
+        sections.push(`## Worker Output\n\n${outcome.workerOutput}`);
     }
     if (outcome.verifierSummary.trim()) {
-        sections.push(`## Verifier Summary\n${outcome.verifierSummary}`);
+        sections.push(`## Verifier Summary\n\n${outcome.verifierSummary}`);
     }
     if (outcome.warnings.length > 0) {
-        sections.push(`## Warnings\n${outcome.warnings.map((warning) => `- ${warning}`).join("\n")}`);
+        sections.push(`## Warnings\n\n${outcome.warnings.map((warning) => `- ${warning}`).join("\n")}`);
     }
     if (outcome.error) {
         const errorTitle = outcome.status === "worker_error" ? "Worker Error" : "Verification Error";
-        sections.push(`## ${errorTitle}\n${outcome.error}`);
+        sections.push(`## ${errorTitle}\n\n${outcome.error}`);
     }
     if (outcome.changeRequest) {
-        sections.push(`## Pending Change Request\n${outcome.changeRequest}`);
+        sections.push(`## Pending Change Request\n\n${outcome.changeRequest}`);
     }
-    sections.push(`## Suggested Next Step\n${nextStepFor(outcome)}`);
+    sections.push(`## Suggested Next Step\n\n${nextStepFor(outcome)}`);
 
     return sections.join("\n\n");
 }

@@ -29,6 +29,9 @@ describe("formatOutcomeForLead", () => {
         expect(text).toContain("command-0 ");
         expect(text).toContain("command-99 ");
         expect(text).toContain(verifierSummary);
+        expect(text).toContain("# coo Delegation Result\n\nStatus: verified_clean");
+        expect(text).toContain("## Worker Actions\n\n");
+        expect(text).toContain("## Verifier Summary\n\n");
         expect(text).not.toContain("omitted");
         expect(text).not.toContain("Lead follow-ups used");
         expect(text).not.toContain("Inner rounds");
