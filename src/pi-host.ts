@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
     createAgentSession,
     DefaultResourceLoader,
@@ -351,15 +352,13 @@ function formatActivityDuration(durationMs: number): string {
     return `${minutes}m${seconds}s`;
 }
 
-function bashCommandFromToolArguments(toolName: string, args: unknown): string | undefined {
-    if (toolName !== "bash") return undefined;
-    if (!args || typeof args !== "object" || Array.isArray(args)) return undefined;
-    const command = (args as Record<string, unknown>).command;
-    return typeof command === "string" ? command : undefined;
-}
-
 function formatActivityTimestamp(now: Date): string {
     return `${now.toISOString().slice(11, 19)}Z`;
+}
+
+function operationKeyFromToolCallId(toolCallId: string): string {
+    const digest = createHash("sha256").update(toolCallId).digest("hex");
+    return `#${digest.slice(0, 8)}`;
 }
 
 export function activityFromSessionEvent(
@@ -368,14 +367,14 @@ export function activityFromSessionEvent(
     now: Date = new Date(),
 ): string | undefined {
     if (event.type === "tool_execution_start") {
-        const bashCommand = bashCommandFromToolArguments(event.toolName, event.args);
-        const suffix = bashCommand === undefined ? "" : ` — ${bashCommand}`;
-        return `[${formatActivityTimestamp(now)}] ${label}: ${event.toolName}${suffix}`;
+        const operationKey = operationKeyFromToolCallId(event.toolCallId);
+        return `${formatActivityTimestamp(now)} ${label}: ${event.toolName} ${operationKey}`;
     }
     if (event.type === "tool_execution_end") {
+        const operationKey = operationKeyFromToolCallId(event.toolCallId);
         const duration = event.durationMs === undefined ? "" : ` in ${formatActivityDuration(event.durationMs)}`;
         const error = event.isError ? " (error)" : "";
-        return `[${formatActivityTimestamp(now)}] ${label}: ${event.toolName} finished${duration}${error}`;
+        return `${formatActivityTimestamp(now)} ${label}: ${event.toolName} finished${duration}${error} ${operationKey}`;
     }
     if (event.type === "message_end" && event.message.role === "assistant") {
         const text = event.message.content

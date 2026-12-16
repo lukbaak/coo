@@ -24,6 +24,10 @@ Result conversion preserves `outcome.isError` even when Pi sets it without `outc
 
 The action journal deliberately stores only pointers — write/edit paths and bash commands with exit status — rather than diffs or outputs, and the Verifier reconstructs the actual changes from the workspace. Deduplication keeps the latest occurrence of each action while preserving the order of those latest occurrences, treats write and edit as distinct actions, and keys bash entries by command text.
 
+## Live activity operation keys
+
+Live activity derives a short deterministic SHA-256 key from Pi's `toolCallId` so tool start and finish lines can be correlated without maintaining state, and the key stays live-activity-only rather than being added to the action journal or report.
+
 ## Error tracking and failed prompts
 
 Pi resolves `prompt()` after an error, so session error state is tracked from assistant `turn_end` outcomes and checked after each prompt; the last assistant text and whether an assistant turn occurred come from the same tracked turn state. Abort handling ignores `session.abort()` errors because the session may already have settled and the prompt call reports the outcome. A failed Worker prompt has no authoritative handoff summary, so partial current-run text is omitted for Lead inspection while actions recorded so far are kept. A Verifier protocol failure is treated as a delegation failure rather than a code defect.
