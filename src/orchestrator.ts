@@ -117,7 +117,7 @@ function changeRequestPrompt(changeRequest: string, isReplacementVerifier: boole
         ? "A fresh Verifier (with no prior review history) requested changes:"
         : "The Verifier requested changes:";
     const guidance = isReplacementVerifier
-        ? "Fix valid issues. Do not undo intentional decisions you already justified unless new evidence warrants it; if an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence."
+        ? "Fix valid issues. Keep intentional decisions you already justified unless new evidence warrants changing them; if an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence."
         : "Fix valid issues. If an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence.";
     return [
         intro,

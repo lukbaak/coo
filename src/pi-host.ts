@@ -562,7 +562,7 @@ function fallbackVerifierReport(): VerifierReport {
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with verdict ("clean" or "changes_requested") and report. Do not perform additional review or other tool calls.';
+    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with your verdict and report. Do not perform additional review or other tool calls.';
 
 async function createPiVerifier(
     config: PiHostConfig,

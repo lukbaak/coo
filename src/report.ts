@@ -1,18 +1,18 @@
 import { formatActionJournal } from "./action-journal.ts";
 import type { DelegationOutcome } from "./orchestrator.ts";
 
-function suggestedNextStepFor(outcome: DelegationOutcome): string {
+function suggestedNextStepFor(outcome: DelegationOutcome): string | undefined {
     switch (outcome.status) {
         case "verified_clean":
-            return "Re-inspect the workspace and any other changed state to confirm the user's request is satisfied, or call `coo_delegate` for remaining gaps.";
+            return undefined;
         case "no_changes":
-            return "The Worker ran no write, edit, or bash tools, so verification did not run. Re-inspect the workspace and other relevant state to decide whether the task was already satisfied or needs `coo_delegate`.";
+            return "The Worker recorded no write, edit, or bash actions, so the Verifier did not run. Re-inspect the workspace to determine whether the task was already satisfied or the brief needs clarification.";
         case "max_rounds_reached":
-            return "The round limit was reached before the Pending Change Request above could be sent to the Worker. Re-inspect the workspace and other relevant state, then continue via `coo_delegate` or report the unresolved issue to the user.";
+            return "The round limit was reached before the pending change request above could be sent to the Worker. Continue with `coo_delegate` or report the unresolved issue to the user.";
         case "worker_error":
-            return "The Worker failed mid-run; partial actions above may already have taken effect, and any partial Worker text was omitted. Re-inspect the workspace and other relevant state before retrying with `coo_delegate` or reporting the failure.";
+            return "Actions recorded before the failure may already have taken effect, and no Worker summary is available. Retry with `coo_delegate` or report the failure.";
         case "verification_error":
-            return "The Verifier failed. Re-inspect the workspace and other relevant state to take over verification yourself, or call `coo_delegate` if Worker changes are needed (verification re-runs only if the Worker runs write, edit, or bash tools).";
+            return "Take over verification yourself after inspecting the workspace, or call `coo_delegate` if Worker changes are needed; verification runs again only when the Worker records a write, edit, or bash action.";
     }
 }
 
@@ -61,7 +61,10 @@ export function formatOutcomeForLead(outcome: DelegationOutcome): string {
     if (outcome.changeRequest) {
         sections.push(`## Pending Change Request\n\n${outcome.changeRequest}`);
     }
-    sections.push(`## Suggested Next Step\n\n${suggestedNextStepFor(outcome)}`);
+    const suggestedNextStep = suggestedNextStepFor(outcome);
+    if (suggestedNextStep) {
+        sections.push(`## Suggested Next Step\n\n${suggestedNextStep}`);
+    }
 
     return sections.join("\n\n");
 }
