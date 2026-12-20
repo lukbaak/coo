@@ -17,12 +17,12 @@ function isBashAction(action: WorkerAction): action is BashAction {
 }
 
 function formatFileAction(action: FileAction): string {
-    return `- ${action.kind} \`${action.path}\``;
+    return `- ${action.path}`;
 }
 
 function formatBashAction(action: BashAction, commandNumber: number): string {
     const command = action.command.replace(/\s*\n\s*/g, " ").trim();
-    return `${commandNumber}. bash \`${command}\``;
+    return `${commandNumber}. ${command}`;
 }
 
 function formatJournalSection(heading: string, lines: string[]): string {
@@ -49,7 +49,7 @@ function bashCommandKey(command: string): string {
 function actionKey(action: WorkerAction): string {
     return action.kind === "bash"
         ? bashCommandKey(action.command)
-        : `${action.kind}\0${action.path}`;
+        : `file\0${action.path}`;
 }
 
 export function dedupeActions(actions: WorkerAction[]): WorkerAction[] {
