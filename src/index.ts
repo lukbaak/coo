@@ -1,8 +1,11 @@
 import {
+    ModelRuntime,
+    ModelSelectorComponent,
     truncateToVisualLines,
     type AgentToolResult,
     type AgentToolUpdateCallback,
     type ExtensionAPI,
+    type ExtensionCommandContext,
     type ExtensionContext,
     type ExtensionToolContext,
     type Theme,
@@ -16,31 +19,56 @@ import {
     type ActiveTaskSession,
     type DelegationOutcome,
 } from "./orchestrator.ts";
-import { createPiHost, type VerifierModelOverrides } from "./pi-host.ts";
+import { createPiHost, resolveVerifierModelSelection } from "./pi-host.ts";
 import { LEAD_SYSTEM_SECTION } from "./prompts.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
+import {
+    formatIdleLeadStatus,
+    isResetKeyword,
+    mergeSessionVerifierOverrides,
+    parseThinkingLevel,
+    readSessionVerifierOverrides,
+    resolveEffectiveVerifierOverrides,
+    THINKING_LEVEL_OPTIONS,
+    VALID_THINKING_LEVELS,
+    VERIFIER_MODEL_FLAG,
+    VERIFIER_OVERRIDE_ENTRY_TYPE,
+    VERIFIER_THINKING_FLAG,
+    type SessionVerifierOverrides,
+    type ThinkingLevel,
+    type VerifierModelOverrides,
+} from "./verifier-overrides.ts";
 
 const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
-const VERIFIER_MODEL_FLAG = "coo-verifier-model";
-const VERIFIER_THINKING_FLAG = "coo-verifier-thinking";
-const VERIFIER_MODEL_ENV = "COO_VERIFIER_MODEL";
-const VERIFIER_THINKING_ENV = "COO_VERIFIER_THINKING";
+const VERIFIER_MODEL_COMMAND = "coo-verifier-model";
+const VERIFIER_THINKING_COMMAND = "coo-verifier-thinking";
 
 export function resolveVerifierOverrides(
     getFlagValue: (name: string) => boolean | string | undefined,
     env: Readonly<Record<string, string | undefined>> = process.env,
+    sessionOverrides: SessionVerifierOverrides = {},
 ): VerifierModelOverrides {
-    const flagModel = getFlagValue(VERIFIER_MODEL_FLAG);
-    const flagThinking = getFlagValue(VERIFIER_THINKING_FLAG);
-    const modelPattern =
-        (typeof flagModel === "string" ? flagModel.trim() : "") || env[VERIFIER_MODEL_ENV]?.trim() || undefined;
-    const thinkingLevel =
-        (typeof flagThinking === "string" ? flagThinking.trim() : "") || env[VERIFIER_THINKING_ENV]?.trim() || undefined;
-    return {
-        ...(modelPattern !== undefined ? { modelPattern } : {}),
-        ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
-    };
+    return resolveEffectiveVerifierOverrides(getFlagValue, sessionOverrides, env);
+}
+
+function buildThinkingSelectOptions(
+    activeThinkingOverride: string | undefined,
+    leadThinkingLevel: ExtensionContext["thinkingLevel"],
+): Array<{ optionLabel: string; value: ThinkingLevel | null }> {
+    const normalizedOverride = activeThinkingOverride ? parseThinkingLevel(activeThinkingOverride) : undefined;
+    const inheritMark = normalizedOverride === undefined ? "✓ " : "  ";
+    const leadLabel = leadThinkingLevel ?? "default";
+    return [
+        {
+            optionLabel: `${inheritMark}inherit · Match Lead thinking level (${leadLabel})`,
+            value: null,
+        },
+        ...THINKING_LEVEL_OPTIONS.map((option) => ({
+            optionLabel: `${normalizedOverride === option.level ? "✓ " : "  "}${option.level} · ${option.description}`,
+            value: option.level,
+        })),
+    ];
 }
 
 function errorText(error: unknown): string {
@@ -137,9 +165,27 @@ export function renderCooToolResult(
 export default function cooExtension(extensionApi: ExtensionAPI): void {
     let activeDelegation: ActiveDelegation | null = null;
     let delegationInFlight = false;
+    let sessionVerifierOverrides: SessionVerifierOverrides = {};
+
+    function getCurrentVerifierOverrides(): VerifierModelOverrides {
+        return resolveVerifierOverrides((name) => extensionApi.getFlag(name), process.env, sessionVerifierOverrides);
+    }
 
     function setStatus(extensionContext: ExtensionContext, text: string | undefined): void {
         if (extensionContext.hasUI) extensionContext.ui.setStatus("coo", text);
+    }
+
+    function setIdleStatus(extensionContext: ExtensionContext): void {
+        setStatus(extensionContext, formatIdleLeadStatus(getCurrentVerifierOverrides()));
+    }
+
+    function persistVerifierOverrides(
+        patch: SessionVerifierOverrides,
+        extensionContext: ExtensionContext,
+    ): void {
+        sessionVerifierOverrides = mergeSessionVerifierOverrides(sessionVerifierOverrides, patch);
+        extensionApi.appendEntry(VERIFIER_OVERRIDE_ENTRY_TYPE, patch);
+        setIdleStatus(extensionContext);
     }
 
     function setOutcomeStatus(extensionContext: ExtensionContext, outcome: DelegationOutcome): void {
@@ -184,6 +230,100 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         return { onStatus, onActivity };
     }
 
+    function resolveCurrentEffectiveVerifierModel(
+        extensionContext: ExtensionContext,
+        modelRuntime: ModelRuntime,
+    ): ExtensionContext["model"] {
+        const activeOverrides = getCurrentVerifierOverrides();
+        if (!activeOverrides.modelPattern) return extensionContext.model;
+        try {
+            return resolveVerifierModelSelection({
+                defaultModel: extensionContext.model,
+                defaultThinkingLevel: extensionContext.thinkingLevel,
+                modelRuntime,
+                overrides: { modelPattern: activeOverrides.modelPattern },
+            }).model;
+        } catch {
+            return extensionContext.model;
+        }
+    }
+
+    async function selectVerifierModelInUi(
+        commandContext: ExtensionCommandContext,
+        modelRuntime: ModelRuntime,
+        currentModel: ExtensionContext["model"],
+        initialSearchInput?: string,
+    ): Promise<
+        | { kind: "selected"; model: NonNullable<ExtensionContext["model"]> }
+        | { kind: "reset" }
+        | { kind: "cancelled" }
+    > {
+        if (commandContext.mode === "tui") {
+            const selected = await commandContext.ui.custom<ExtensionContext["model"]>(
+                (tui, _theme, _keybindings, done) =>
+                    new ModelSelectorComponent(
+                        tui,
+                        currentModel,
+                        modelRuntime,
+                        commandContext.scopedModels,
+                        (model) => done(model),
+                        () => done(undefined),
+                        initialSearchInput,
+                    ),
+            );
+            return selected ? { kind: "selected", model: selected } : { kind: "cancelled" };
+        }
+
+        const availableModels = modelRuntime.getAvailableSnapshot();
+        const activeOverrides = getCurrentVerifierOverrides();
+        const inheritOption = `${activeOverrides.modelPattern ? "  " : "✓ "}inherit · Match Lead model`;
+        const modelEntries = availableModels.map((model) => {
+            const isCurrent =
+                Boolean(activeOverrides.modelPattern) &&
+                currentModel?.provider === model.provider &&
+                currentModel.id === model.id;
+            return {
+                label: `${isCurrent ? "✓ " : "  "}${model.provider}/${model.id}`,
+                model,
+            };
+        });
+        const choice = await commandContext.ui.select("Verifier model", [
+            inheritOption,
+            ...modelEntries.map((entry) => entry.label),
+        ]);
+        if (!choice) return { kind: "cancelled" };
+        if (choice === inheritOption) return { kind: "reset" };
+        const matched = modelEntries.find((entry) => entry.label === choice);
+        return matched ? { kind: "selected", model: matched.model } : { kind: "cancelled" };
+    }
+
+    async function applySelectedVerifierModel(
+        commandContext: ExtensionCommandContext,
+        modelRuntime: ModelRuntime,
+        selectedModel: NonNullable<ExtensionContext["model"]>,
+        parsedThinkingLevel?: ThinkingLevel,
+    ): Promise<void> {
+        const auth = await modelRuntime.getAuth(selectedModel);
+        if (!auth) {
+            commandContext.ui.notify(
+                `Verifier model "${selectedModel.provider}/${selectedModel.id}" cannot run because provider "${selectedModel.provider}" is not configured.`,
+                "error",
+            );
+            return;
+        }
+        const canonicalModel = `${selectedModel.provider}/${selectedModel.id}`;
+        const patch: SessionVerifierOverrides = parsedThinkingLevel
+            ? { modelPattern: canonicalModel, thinkingLevel: parsedThinkingLevel }
+            : { modelPattern: canonicalModel };
+        persistVerifierOverrides(patch, commandContext);
+        commandContext.ui.notify(
+            parsedThinkingLevel
+                ? `Verifier model set to ${canonicalModel} (thinking: ${parsedThinkingLevel}).`
+                : `Verifier model set to ${canonicalModel}.`,
+            "info",
+        );
+    }
+
     extensionApi.registerFlag(VERIFIER_MODEL_FLAG, {
         type: "string",
         description: "Override the model used by the coo Verifier (for example provider/model or provider/model:thinking).",
@@ -191,6 +331,157 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     extensionApi.registerFlag(VERIFIER_THINKING_FLAG, {
         type: "string",
         description: "Override the thinking level used by the coo Verifier (off, minimal, low, medium, high, xhigh, max).",
+    });
+
+    extensionApi.registerCommand(VERIFIER_MODEL_COMMAND, {
+        description: "Select or reset the model used by the coo Verifier",
+        getArgumentCompletions: (prefix) => {
+            const normalized = prefix.trim().toLowerCase();
+            const items = [
+                { value: "reset", label: "reset", description: "Inherit the Lead model" },
+                { value: "inherit", label: "inherit", description: "Inherit the Lead model" },
+            ];
+            const filtered = normalized ? items.filter((item) => item.value.startsWith(normalized)) : items;
+            return filtered.length > 0 ? filtered : null;
+        },
+        handler: async (args, commandContext) => {
+            if (delegationInFlight) {
+                commandContext.ui.notify("Cannot change Verifier settings while a delegation is running.", "warning");
+                return;
+            }
+            const trimmedArgs = args.trim();
+            if (trimmedArgs && isResetKeyword(trimmedArgs)) {
+                persistVerifierOverrides({ modelPattern: null }, commandContext);
+                commandContext.ui.notify("Verifier model reset to inherit Lead model.", "info");
+                return;
+            }
+
+            const activeOverrides = getCurrentVerifierOverrides();
+            if (!trimmedArgs && !commandContext.hasUI) {
+                commandContext.ui.notify(
+                    activeOverrides.modelPattern
+                        ? `Verifier model: ${activeOverrides.modelPattern}`
+                        : "Verifier model inherits Lead model.",
+                    "info",
+                );
+                return;
+            }
+
+            const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
+            const currentModel = resolveCurrentEffectiveVerifierModel(commandContext, modelRuntime);
+
+            if (!trimmedArgs) {
+                const pick = await selectVerifierModelInUi(commandContext, modelRuntime, currentModel);
+                if (pick.kind === "reset") {
+                    persistVerifierOverrides({ modelPattern: null }, commandContext);
+                    commandContext.ui.notify("Verifier model reset to inherit Lead model.", "info");
+                } else if (pick.kind === "selected") {
+                    await applySelectedVerifierModel(commandContext, modelRuntime, pick.model);
+                }
+                return;
+            }
+
+            try {
+                const selection = resolveVerifierModelSelection({
+                    defaultModel: commandContext.model,
+                    defaultThinkingLevel: commandContext.thinkingLevel,
+                    modelRuntime,
+                    overrides: { modelPattern: trimmedArgs },
+                });
+                if (!selection.model) {
+                    commandContext.ui.notify(`Verifier model "${trimmedArgs}" could not be resolved.`, "error");
+                    return;
+                }
+                for (const warning of selection.warnings) {
+                    commandContext.ui.notify(`Verifier model override: ${warning}`, "warning");
+                }
+                await applySelectedVerifierModel(
+                    commandContext,
+                    modelRuntime,
+                    selection.model,
+                    selection.parsedThinkingLevel,
+                );
+            } catch (error) {
+                if (commandContext.mode === "tui") {
+                    const pick = await selectVerifierModelInUi(commandContext, modelRuntime, currentModel, trimmedArgs);
+                    if (pick.kind === "selected") {
+                        await applySelectedVerifierModel(commandContext, modelRuntime, pick.model);
+                    }
+                    return;
+                }
+                commandContext.ui.notify(errorText(error), "error");
+            }
+        },
+    });
+
+    extensionApi.registerCommand(VERIFIER_THINKING_COMMAND, {
+        description: "Select or reset the thinking level used by the coo Verifier",
+        getArgumentCompletions: (prefix) => {
+            const normalized = prefix.trim().toLowerCase();
+            const items = [
+                { value: "inherit", label: "inherit", description: "Match Lead thinking level" },
+                { value: "reset", label: "reset", description: "Match Lead thinking level" },
+                ...THINKING_LEVEL_OPTIONS.map((option) => ({
+                    value: option.level,
+                    label: option.level,
+                    description: option.description,
+                })),
+            ];
+            const filtered = normalized ? items.filter((item) => item.value.startsWith(normalized)) : items;
+            return filtered.length > 0 ? filtered : null;
+        },
+        handler: async (args, commandContext) => {
+            if (delegationInFlight) {
+                commandContext.ui.notify("Cannot change Verifier settings while a delegation is running.", "warning");
+                return;
+            }
+            const trimmedArgs = args.trim();
+            if (trimmedArgs) {
+                if (isResetKeyword(trimmedArgs)) {
+                    persistVerifierOverrides({ thinkingLevel: null }, commandContext);
+                    commandContext.ui.notify("Verifier thinking level reset to inherit Lead thinking level.", "info");
+                    return;
+                }
+                const parsed = parseThinkingLevel(trimmedArgs);
+                if (!parsed) {
+                    commandContext.ui.notify(
+                        `Invalid Verifier thinking level "${trimmedArgs}". Expected one of: inherit, ${VALID_THINKING_LEVELS.join(", ")}.`,
+                        "error",
+                    );
+                    return;
+                }
+                persistVerifierOverrides({ thinkingLevel: parsed }, commandContext);
+                commandContext.ui.notify(`Verifier thinking level set to ${parsed}.`, "info");
+                return;
+            }
+
+            const activeOverrides = getCurrentVerifierOverrides();
+            if (!commandContext.hasUI) {
+                commandContext.ui.notify(
+                    activeOverrides.thinkingLevel
+                        ? `Verifier thinking level: ${activeOverrides.thinkingLevel}`
+                        : "Verifier thinking level inherits Lead thinking level.",
+                    "info",
+                );
+                return;
+            }
+
+            const options = buildThinkingSelectOptions(activeOverrides.thinkingLevel, commandContext.thinkingLevel);
+            const choice = await commandContext.ui.select(
+                "Verifier thinking level",
+                options.map((option) => option.optionLabel),
+            );
+            if (!choice) return;
+            const matched = options.find((option) => option.optionLabel === choice);
+            if (!matched) return;
+            if (matched.value === null) {
+                persistVerifierOverrides({ thinkingLevel: null }, commandContext);
+                commandContext.ui.notify("Verifier thinking level reset to inherit Lead thinking level.", "info");
+                return;
+            }
+            persistVerifierOverrides({ thinkingLevel: matched.value }, commandContext);
+            commandContext.ui.notify(`Verifier thinking level set to ${matched.value}.`, "info");
+        },
     });
 
     extensionApi.registerTool({
@@ -252,7 +543,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                             getAllTools: () => extensionApi.getAllTools(),
                             getActiveToolContext: () => toolContextHandle.current,
                         },
-                        resolveVerifierOverrides((name) => extensionApi.getFlag(name)),
+                        getCurrentVerifierOverrides(),
                     );
                     const { taskSession, outcome: newOutcome } = await startNewTaskSession(
                         agentHost,
@@ -284,11 +575,12 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_start", async (_event, extensionContext) => {
         clearActiveDelegation();
+        sessionVerifierOverrides = readSessionVerifierOverrides(extensionContext.sessionManager.getBranch());
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
         if (availableTools.has("coo_delegate")) activeTools.add("coo_delegate");
         extensionApi.setActiveTools([...activeTools]);
-        setStatus(extensionContext, "coo: lead");
+        setIdleStatus(extensionContext);
     });
 
     extensionApi.on("before_agent_start", async (event) => {
@@ -297,12 +589,13 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("agent_settled", async (_event, extensionContext) => {
         clearActiveDelegation();
-        setStatus(extensionContext, "coo: lead");
+        setIdleStatus(extensionContext);
     });
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {
         clearActiveDelegation();
-        setStatus(extensionContext, "coo: lead");
+        sessionVerifierOverrides = readSessionVerifierOverrides(extensionContext.sessionManager.getBranch());
+        setIdleStatus(extensionContext);
     });
 
     extensionApi.on("session_shutdown", async () => {

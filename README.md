@@ -21,11 +21,11 @@ Restart Pi or run `/reload` after installing.
 
 ## Usage
 
-Talk to the Lead normally; the Lead handles read-only requests itself and delegates state changes through `coo_delegate`. Neither the Worker nor the Verifier sees the user conversation, and each new Lead turn starts a fresh Worker. There are no coo slash commands.
+Talk to the Lead normally; the Lead handles read-only requests itself and delegates state changes through `coo_delegate`. Neither the Worker nor the Verifier sees the user conversation, and each new Lead turn starts a fresh Worker.
 
 When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, the Lead surfaces notable choices and alternatives so you can request follow-up changes.
 
-To run the Verifier on a different model or thinking level from the Lead and Worker, pass `--coo-verifier-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-verifier-thinking <level>`, or set `COO_VERIFIER_MODEL` and `COO_VERIFIER_THINKING`. CLI flags take precedence over environment variables, and an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern.
+To run the Verifier on a different model or thinking level from the Lead and Worker, use `/coo-verifier-model` and `/coo-verifier-thinking` in session (pass `reset` or `inherit` to return to matching the Lead), pass `--coo-verifier-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-verifier-thinking <level>`, or set `COO_VERIFIER_MODEL` and `COO_VERIFIER_THINKING`. Slash-command selections persist in the session across `/resume` and `/tree`, and take precedence over CLI flags and environment variables; an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern.
 
 ## How it works
 

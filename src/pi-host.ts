@@ -27,19 +27,22 @@ import type {
     VerifierReport,
     WorkerAgent,
 } from "./agent-host.ts";
+import {
+    parseThinkingLevel,
+    VALID_THINKING_LEVELS,
+    type ThinkingLevel,
+    type VerifierModelOverrides,
+} from "./verifier-overrides.ts";
+
+export { parseThinkingLevel, type ThinkingLevel, type VerifierModelOverrides };
 
 export type CallableTool = ExtensionToolContext["tools"][number];
 export type ToolCallOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
-export type ThinkingLevel = NonNullable<ExtensionContext["thinkingLevel"]>;
-
-export interface VerifierModelOverrides {
-    modelPattern?: string;
-    thinkingLevel?: string;
-}
 
 export interface ResolvedVerifierModelSelection {
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
+    parsedThinkingLevel?: ThinkingLevel;
     warnings: string[];
     overridden: boolean;
 }
@@ -665,16 +668,6 @@ async function createPiVerifier(
     };
 }
 
-const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-];
-
 function modelsDiffer(
     first: ExtensionContext["model"],
     second: ExtensionContext["model"],
@@ -682,11 +675,6 @@ function modelsDiffer(
     if (first === second) return false;
     if (!first || !second) return true;
     return first.provider !== second.provider || first.id !== second.id;
-}
-
-export function parseThinkingLevel(value: string): ThinkingLevel | undefined {
-    const normalized = value.trim().toLowerCase();
-    return VALID_THINKING_LEVELS.find((level) => level === normalized);
 }
 
 export function resolveVerifierModelSelection(options: {
@@ -729,6 +717,7 @@ export function resolveVerifierModelSelection(options: {
     return {
         model: resolved.model,
         thinkingLevel: explicitThinkingLevel ?? resolved.thinkingLevel ?? options.defaultThinkingLevel,
+        ...(resolved.thinkingLevel !== undefined ? { parsedThinkingLevel: resolved.thinkingLevel } : {}),
         warnings: resolved.warning ? [resolved.warning] : [],
         overridden: true,
     };
