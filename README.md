@@ -58,4 +58,4 @@ Slash-command selections persist across `/resume` and `/tree` and take precedenc
 
 ## Development
 
-Setup and development commands are in [CONTRIBUTING.md](CONTRIBUTING.md); design decisions and trade-offs are in [doc/development.md](doc/development.md).
+Setup and development commands are in [CONTRIBUTING.md](CONTRIBUTING.md); design decisions and trade-offs are in [doc/development.md](doc/development.md). Reusable agent skills are in [skills/README.md](skills/README.md).
