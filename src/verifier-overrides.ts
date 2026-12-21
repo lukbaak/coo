@@ -12,28 +12,21 @@ export interface SessionVerifierOverrides {
     thinkingLevel?: ThinkingLevel | null;
 }
 
-export interface ThinkingLevelOption {
-    level: ThinkingLevel;
-    description: string;
-}
-
 export const VERIFIER_OVERRIDE_ENTRY_TYPE = "coo_verifier_config";
 export const VERIFIER_MODEL_FLAG = "coo-verifier-model";
 export const VERIFIER_THINKING_FLAG = "coo-verifier-thinking";
 export const VERIFIER_MODEL_ENV = "COO_VERIFIER_MODEL";
 export const VERIFIER_THINKING_ENV = "COO_VERIFIER_THINKING";
 
-export const THINKING_LEVEL_OPTIONS: readonly ThinkingLevelOption[] = [
-    { level: "off", description: "No reasoning" },
-    { level: "minimal", description: "Very brief reasoning (~1k tokens)" },
-    { level: "low", description: "Light reasoning (~2k tokens)" },
-    { level: "medium", description: "Moderate reasoning (~8k tokens)" },
-    { level: "high", description: "Deep reasoning (~16k tokens)" },
-    { level: "xhigh", description: "Extra-high reasoning (~32k tokens)" },
-    { level: "max", description: "Maximum reasoning" },
+export const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
 ];
-
-export const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = THINKING_LEVEL_OPTIONS.map((option) => option.level);
 
 const RESET_KEYWORDS = new Set(["reset", "inherit", "default"]);
 

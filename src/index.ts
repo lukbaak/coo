@@ -29,7 +29,6 @@ import {
     parseThinkingLevel,
     readSessionVerifierOverrides,
     resolveEffectiveVerifierOverrides,
-    THINKING_LEVEL_OPTIONS,
     VALID_THINKING_LEVELS,
     VERIFIER_MODEL_FLAG,
     VERIFIER_OVERRIDE_ENTRY_TYPE,
@@ -61,12 +60,12 @@ function buildThinkingSelectOptions(
     const leadLabel = leadThinkingLevel ?? "default";
     return [
         {
-            optionLabel: `${inheritMark}inherit · Match Lead thinking level (${leadLabel})`,
+            optionLabel: `${inheritMark}inherit (${leadLabel})`,
             value: null,
         },
-        ...THINKING_LEVEL_OPTIONS.map((option) => ({
-            optionLabel: `${normalizedOverride === option.level ? "✓ " : "  "}${option.level} · ${option.description}`,
-            value: option.level,
+        ...VALID_THINKING_LEVELS.map((level) => ({
+            optionLabel: `${normalizedOverride === level ? "✓ " : "  "}${level}`,
+            value: level,
         })),
     ];
 }
@@ -418,17 +417,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         description: "Select or reset the thinking level used by the coo Verifier",
         getArgumentCompletions: (prefix) => {
             const normalized = prefix.trim().toLowerCase();
-            const items = [
-                { value: "inherit", label: "inherit", description: "Match Lead thinking level" },
-                { value: "reset", label: "reset", description: "Match Lead thinking level" },
-                ...THINKING_LEVEL_OPTIONS.map((option) => ({
-                    value: option.level,
-                    label: option.level,
-                    description: option.description,
-                })),
-            ];
-            const filtered = normalized ? items.filter((item) => item.value.startsWith(normalized)) : items;
-            return filtered.length > 0 ? filtered : null;
+            const values = ["inherit", "reset", ...VALID_THINKING_LEVELS];
+            const filtered = normalized ? values.filter((value) => value.startsWith(normalized)) : values;
+            return filtered.length > 0 ? filtered.map((value) => ({ value, label: value })) : null;
         },
         handler: async (args, commandContext) => {
             if (delegationInFlight) {
