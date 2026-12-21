@@ -4,6 +4,7 @@ import {
     DefaultResourceLoader,
     getAgentDir,
     ModelRuntime,
+    resolveCliModel,
     SessionManager,
     SettingsManager,
     type AgentSession,
@@ -29,6 +30,19 @@ import type {
 
 export type CallableTool = ExtensionToolContext["tools"][number];
 export type ToolCallOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
+export type ThinkingLevel = NonNullable<ExtensionContext["thinkingLevel"]>;
+
+export interface VerifierModelOverrides {
+    modelPattern?: string;
+    thinkingLevel?: string;
+}
+
+export interface ResolvedVerifierModelSelection {
+    model: ExtensionContext["model"];
+    thinkingLevel: ExtensionContext["thinkingLevel"];
+    warnings: string[];
+    overridden: boolean;
+}
 
 export interface LeadToolsSource {
     getActiveTools: () => string[];
@@ -45,6 +59,8 @@ export interface PiHostConfig {
     cwd: string;
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
+    verifierModel?: ExtensionContext["model"];
+    verifierThinkingLevel?: ExtensionContext["thinkingLevel"];
     modelRuntime: ModelRuntime;
     projectTrusted: boolean;
     onWarning: (message: string) => void;
@@ -54,6 +70,8 @@ export interface PiHostConfig {
 export interface SubagentDefinition {
     label: "Worker" | "Verifier";
     systemPrompt: string;
+    model?: ExtensionContext["model"];
+    thinkingLevel?: ExtensionContext["thinkingLevel"];
     excludeTools?: string[];
     extraTools?: Array<ToolDefinition<any, any, any>>;
     onToolResult?: (event: ToolResultEvent) => void;
@@ -296,8 +314,8 @@ export async function createSubagentSession(
 
     const { session } = await createAgentSession({
         cwd: config.cwd,
-        model: config.model,
-        thinkingLevel: config.thinkingLevel,
+        model: definition.model ?? config.model,
+        thinkingLevel: definition.thinkingLevel ?? config.thinkingLevel,
         modelRuntime: config.modelRuntime,
         tools: ["*"],
         excludeTools: definition.excludeTools,
@@ -588,9 +606,13 @@ async function createPiVerifier(
         },
     };
 
+    const activeModel = config.verifierModel ?? config.model;
+    const activeThinkingLevel = config.verifierThinkingLevel ?? config.thinkingLevel;
     const session = await createSubagentSession(config, {
         label: "Verifier",
         systemPrompt: VERIFIER_SYSTEM_PROMPT,
+        model: activeModel,
+        thinkingLevel: activeThinkingLevel,
         excludeTools: VERIFIER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
         onToolStart: callbacks.onToolStart,
@@ -602,6 +624,10 @@ async function createPiVerifier(
     if (toolSetErrorMessage) {
         session.dispose();
         throw new Error(toolSetErrorMessage);
+    }
+    if ((modelsDiffer(activeModel, config.model) || activeThinkingLevel !== config.thinkingLevel) && activeModel) {
+        const thinkingSuffix = activeThinkingLevel ? `:${activeThinkingLevel}` : "";
+        callbacks.onActivity?.(`Verifier model: ${activeModel.provider}/${activeModel.id}${thinkingSuffix}`);
     }
     const sessionTurnState = trackSessionTurnState(session);
     session.subscribe((event) => {
@@ -639,22 +665,112 @@ async function createPiVerifier(
     };
 }
 
+const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+];
+
+function modelsDiffer(
+    first: ExtensionContext["model"],
+    second: ExtensionContext["model"],
+): boolean {
+    if (first === second) return false;
+    if (!first || !second) return true;
+    return first.provider !== second.provider || first.id !== second.id;
+}
+
+export function parseThinkingLevel(value: string): ThinkingLevel | undefined {
+    const normalized = value.trim().toLowerCase();
+    return VALID_THINKING_LEVELS.find((level) => level === normalized);
+}
+
+export function resolveVerifierModelSelection(options: {
+    defaultModel: ExtensionContext["model"];
+    defaultThinkingLevel: ExtensionContext["thinkingLevel"];
+    modelRuntime: ModelRuntime;
+    overrides?: VerifierModelOverrides;
+}): ResolvedVerifierModelSelection {
+    const modelPattern = options.overrides?.modelPattern?.trim() || undefined;
+    const thinkingLevelInput = options.overrides?.thinkingLevel?.trim() || undefined;
+
+    let explicitThinkingLevel: ThinkingLevel | undefined;
+    if (thinkingLevelInput !== undefined) {
+        explicitThinkingLevel = parseThinkingLevel(thinkingLevelInput);
+        if (!explicitThinkingLevel) {
+            throw new Error(
+                `Invalid Verifier thinking level "${thinkingLevelInput}". Expected one of: ${VALID_THINKING_LEVELS.join(", ")}.`,
+            );
+        }
+    }
+
+    if (!modelPattern) {
+        return {
+            model: options.defaultModel,
+            thinkingLevel: explicitThinkingLevel ?? options.defaultThinkingLevel,
+            warnings: [],
+            overridden: explicitThinkingLevel !== undefined,
+        };
+    }
+
+    const resolved = resolveCliModel({
+        cliModel: modelPattern,
+        cliThinking: explicitThinkingLevel,
+        modelRuntime: options.modelRuntime,
+    });
+    if (resolved.error || !resolved.model) {
+        throw new Error(resolved.error ?? `Verifier model "${modelPattern}" could not be resolved.`);
+    }
+
+    return {
+        model: resolved.model,
+        thinkingLevel: explicitThinkingLevel ?? resolved.thinkingLevel ?? options.defaultThinkingLevel,
+        warnings: resolved.warning ? [resolved.warning] : [],
+        overridden: true,
+    };
+}
+
 export async function createPiHost(
     extensionContext: ExtensionContext,
     leadTools?: LeadToolsSource,
+    verifierOverrides?: VerifierModelOverrides,
 ): Promise<AgentHost> {
+    const onWarning = (message: string) => {
+        const activeToolContext = leadTools?.getActiveToolContext() ?? extensionContext;
+        if (activeToolContext.hasUI) activeToolContext.ui.notify(message, "warning");
+        else console.warn(`[coo] ${message}`);
+    };
     const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
+    const verifierSelection = resolveVerifierModelSelection({
+        defaultModel: extensionContext.model,
+        defaultThinkingLevel: extensionContext.thinkingLevel,
+        modelRuntime,
+        overrides: verifierOverrides,
+    });
+    for (const warning of verifierSelection.warnings) {
+        onWarning(`Verifier model override: ${warning}`);
+    }
+    if (verifierOverrides?.modelPattern?.trim() && verifierSelection.model) {
+        const auth = await modelRuntime.getAuth(verifierSelection.model);
+        if (!auth) {
+            throw new Error(
+                `Verifier model "${verifierSelection.model.provider}/${verifierSelection.model.id}" cannot run because provider "${verifierSelection.model.provider}" is not configured.`,
+            );
+        }
+    }
     const config: PiHostConfig = {
         cwd: extensionContext.cwd,
         model: extensionContext.model,
         thinkingLevel: extensionContext.thinkingLevel,
+        verifierModel: verifierSelection.model,
+        verifierThinkingLevel: verifierSelection.thinkingLevel,
         modelRuntime,
         projectTrusted: extensionContext.isProjectTrusted(),
-        onWarning: (message) => {
-            const activeToolContext = leadTools?.getActiveToolContext() ?? extensionContext;
-            if (activeToolContext.hasUI) activeToolContext.ui.notify(message, "warning");
-            else console.warn(`[coo] ${message}`);
-        },
+        onWarning,
         leadTools,
     };
     return {

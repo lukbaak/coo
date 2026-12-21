@@ -25,6 +25,8 @@ Talk to the Lead normally; the Lead handles read-only requests itself and delega
 
 When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, the Lead surfaces notable choices and alternatives so you can request follow-up changes.
 
+To run the Verifier on a different model or thinking level from the Lead and Worker, pass `--coo-verifier-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-verifier-thinking <level>`, or set `COO_VERIFIER_MODEL` and `COO_VERIFIER_THINKING`. CLI flags take precedence over environment variables, and an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern.
+
 ## How it works
 
 - The Lead owns the user conversation and final judgment and re-inspects the workspace and other state after each delegation.

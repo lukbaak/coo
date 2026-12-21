@@ -16,12 +16,32 @@ import {
     type ActiveTaskSession,
     type DelegationOutcome,
 } from "./orchestrator.ts";
-import { createPiHost } from "./pi-host.ts";
+import { createPiHost, type VerifierModelOverrides } from "./pi-host.ts";
 import { LEAD_SYSTEM_SECTION } from "./prompts.ts";
 import { formatOutcomeForLead, toToolDetails } from "./report.ts";
 
 const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
+const VERIFIER_MODEL_FLAG = "coo-verifier-model";
+const VERIFIER_THINKING_FLAG = "coo-verifier-thinking";
+const VERIFIER_MODEL_ENV = "COO_VERIFIER_MODEL";
+const VERIFIER_THINKING_ENV = "COO_VERIFIER_THINKING";
+
+export function resolveVerifierOverrides(
+    getFlagValue: (name: string) => boolean | string | undefined,
+    env: Readonly<Record<string, string | undefined>> = process.env,
+): VerifierModelOverrides {
+    const flagModel = getFlagValue(VERIFIER_MODEL_FLAG);
+    const flagThinking = getFlagValue(VERIFIER_THINKING_FLAG);
+    const modelPattern =
+        (typeof flagModel === "string" ? flagModel.trim() : "") || env[VERIFIER_MODEL_ENV]?.trim() || undefined;
+    const thinkingLevel =
+        (typeof flagThinking === "string" ? flagThinking.trim() : "") || env[VERIFIER_THINKING_ENV]?.trim() || undefined;
+    return {
+        ...(modelPattern !== undefined ? { modelPattern } : {}),
+        ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+    };
+}
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -164,6 +184,15 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         return { onStatus, onActivity };
     }
 
+    extensionApi.registerFlag(VERIFIER_MODEL_FLAG, {
+        type: "string",
+        description: "Override the model used by the coo Verifier (for example provider/model or provider/model:thinking).",
+    });
+    extensionApi.registerFlag(VERIFIER_THINKING_FLAG, {
+        type: "string",
+        description: "Override the thinking level used by the coo Verifier (off, minimal, low, medium, high, xhigh, max).",
+    });
+
     extensionApi.registerTool({
         name: "coo_delegate",
         label: "Delegate Task",
@@ -216,11 +245,15 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                     };
                     delegationToolContextHandle = toolContextHandle;
                     const { onStatus, onActivity } = createDelegationCallbacks(extensionToolContext, "coo", onUpdate);
-                    const agentHost = await createPiHost(extensionToolContext, {
-                        getActiveTools: () => extensionApi.getActiveTools(),
-                        getAllTools: () => extensionApi.getAllTools(),
-                        getActiveToolContext: () => toolContextHandle.current,
-                    });
+                    const agentHost = await createPiHost(
+                        extensionToolContext,
+                        {
+                            getActiveTools: () => extensionApi.getActiveTools(),
+                            getAllTools: () => extensionApi.getAllTools(),
+                            getActiveToolContext: () => toolContextHandle.current,
+                        },
+                        resolveVerifierOverrides((name) => extensionApi.getFlag(name)),
+                    );
                     const { taskSession, outcome: newOutcome } = await startNewTaskSession(
                         agentHost,
                         {
