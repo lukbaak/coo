@@ -2,11 +2,11 @@
 
 ## Context isolation
 
-Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Verifier reviews workspace state without Worker history or superseded briefs.
+Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Reviewer reviews workspace state without Worker history or superseded briefs.
 
 ## Agent boundaries
 
-The Lead and Verifier are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
+The Lead and Reviewer are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
 
 ## Host-neutral orchestration
 
@@ -14,19 +14,19 @@ The orchestration loop, host contracts, and report stay host-neutral so another 
 
 ## Subagent sessions
 
-Worker and Verifier are separate in-process Pi sessions with independent context and in-memory session state so subagent transcripts are not persisted separately. Both disable extensions with `noExtensions: true` so they stay out of the shared cwd extension cache and do not create duplicate MCP or extension connections.
+Worker and Reviewer are separate in-process Pi sessions with independent context and in-memory session state so subagent transcripts are not persisted separately. Both disable extensions with `noExtensions: true` so they stay out of the shared cwd extension cache and do not create duplicate MCP or extension connections.
 
 Subagent sessions load disk settings so custom skill paths and compaction settings apply. Compaction is forced on and overflow compaction is surfaced as a warning because long sessions may otherwise exhaust their context window and summarized history may omit earlier details. `projectTrusted` mirrors the Lead session's project trust so project settings and skills load in subagents too.
 
 ## Forwarded Lead tools
 
-Proxies read a shared mutable handle instead of capturing a context so warm Worker proxies and fresh Verifier sessions always run against the currently active Lead tool-call context.
+Proxies read a shared mutable handle instead of capturing a context so warm Worker proxies and fresh Reviewer sessions always run against the currently active Lead tool-call context.
 
-Result conversion preserves `outcome.isError` even when Pi sets it without `outcome.result.isError`. It deliberately omits `usage` because `NestedToolCallRunner` already accounts it on the parent coo tool result, and omits `terminate` so forwarded tools cannot short-circuit Worker or Verifier turns.
+Result conversion preserves `outcome.isError` even when Pi sets it without `outcome.result.isError`. It deliberately omits `usage` because `NestedToolCallRunner` already accounts it on the parent coo tool result, and omits `terminate` so forwarded tools cannot short-circuit Worker or Reviewer turns.
 
 ## Action journal
 
-The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Verifier reconstructs the actual changes from the workspace.
+The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Reviewer reconstructs the actual changes from the workspace.
 
 Deduplication hashes bash command text to fixed-size SHA-256 keys including the command length so potentially huge commands are not copied into full-length Set keys, accepting negligible collision risk.
 
@@ -38,11 +38,11 @@ Context usage is sampled only at `turn_end`, `compaction_end`, and `agent_end` b
 
 ## Error tracking and failed prompts
 
-Pi resolves `prompt()` after an error, so callers inspect tracked assistant `turn_end` outcomes instead of relying on `prompt()` throwing. Abort handling ignores `session.abort()` errors because the session may already have settled and the prompt call reports the outcome. A failed Worker prompt has no authoritative handoff summary, so partial current-run text is omitted for Lead inspection while actions recorded so far are kept. A Verifier protocol failure is treated as a delegation failure rather than a code defect so malformed verdict output is not sent to Worker as review feedback.
+Pi resolves `prompt()` after an error, so callers inspect tracked assistant `turn_end` outcomes instead of relying on `prompt()` throwing. Abort handling ignores `session.abort()` errors because the session may already have settled and the prompt call reports the outcome. A failed Worker prompt has no authoritative handoff summary, so partial current-run text is omitted for Lead inspection while actions recorded so far are kept. A Reviewer protocol failure is treated as a delegation failure rather than a code defect so malformed verdict output is not sent to Worker as review feedback.
 
-## Verifier verdict and session lifecycle
+## Reviewer verdict and session lifecycle
 
-A later `submit_verdict` call replaces an earlier batched or premature verdict so a premature call cannot pin the final report. A missing `submit_verdict` call triggers one recovery prompt so a Verifier that omitted the call can still deliver a structured review; a second miss is treated as a verification failure to avoid retrying indefinitely. A valid verdict ends the current turn while keeping the Verifier session warm for the next pass so review context stays available. A clean verdict from a Verifier session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Verifier session so prior review context cannot mask defects in the new pass.
+A later `submit_verdict` call replaces an earlier batched or premature verdict so a premature call cannot pin the final report. A missing `submit_verdict` call triggers one recovery prompt so a Reviewer that omitted the call can still deliver a structured review; a second miss is treated as a review failure to avoid retrying indefinitely. A valid verdict ends the current turn while keeping the Reviewer session warm for the next pass so review context stays available. A clean verdict from a Reviewer session that never requested changes ends the loop; once that session has requested changes, a clean verdict triggers a fresh Reviewer session so prior review context cannot mask defects in the new pass.
 
 ## Worker and task lifecycle
 
@@ -50,28 +50,28 @@ The warm Worker stays alive across follow-ups and is disposed on task end, branc
 
 ## Prompt design
 
-The Lead always re-inspects state after every delegation even on `verified_clean` because the Verifier checks code quality and `<worker_task>` compliance without seeing the user conversation, whereas only the Lead can judge alignment with the user's request. `worker.txt` does not instruct the Worker to run checks so capable models decide what to check on their own. `coo_delegate` follow-up calls pass only the follow-up brief (not the original brief) to a fresh Verifier so follow-up verification stays focused on the current step without re-auditing earlier requirements.
+The Lead always re-inspects state after every delegation even on `reviewed_clean` because the Reviewer checks code quality and `<worker_task>` compliance without seeing the user conversation, whereas only the Lead can judge alignment with the user's request. `worker.txt` does not instruct the Worker to run checks so capable models decide what to check on their own. `coo_delegate` follow-up calls pass only the follow-up brief (not the original brief) to a fresh Reviewer so follow-up review stays focused on the current step without re-auditing earlier requirements.
 
-Briefs stay outcome-focused because prescriptive file lists or implementation steps duplicate workspace context, risk stale directions from light Lead inspection, and turn Verifier review into checklist matching instead of outcome and code-quality verification.
+Briefs stay outcome-focused because prescriptive file lists or implementation steps duplicate workspace context, risk stale directions from light Lead inspection, and turn Reviewer assessment into checklist matching instead of evaluating outcomes and code quality.
 
-The Lead asks the user to decide meaningful choices before delegating, while the Worker implements the best fit for the task and codebase when options arise mid-run because neither Worker nor Verifier can ask the user. The Verifier carries notable choices and alternatives into its `"clean"` summary because `formatOutcomeForLead` omits `Worker Output` on `verified_clean` to keep Lead context compact, and `worker.txt` notes that only the latest response is forwarded because a clean-slate confirmation Verifier receives only the final round's `<worker_output>`.
+The Lead asks the user to decide meaningful choices before delegating, while the Worker implements the best fit for the task and codebase when options arise mid-run because neither Worker nor Reviewer can ask the user. The Reviewer carries notable choices and alternatives into its `"clean"` summary because `formatOutcomeForLead` omits `Worker Output` on `reviewed_clean` to keep Lead context compact, and `worker.txt` notes that only the latest response is forwarded because a clean-slate confirmation Reviewer receives only the final round's `<worker_output>`.
 
-Verifier review favors workspace evidence and active falsification over the Worker's summary and changed paths because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects.
+Reviewer assessment favors workspace evidence and active falsification over the Worker's summary and changed paths because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects.
 
-## Verifier model override
+## Reviewer model override
 
-The Verifier supports optional model and thinking-level overrides so teams can pair the Worker with a stronger or decorrelated Verifier without changing the Lead session's model. Overrides resolve and check credentials before starting the Worker instead of silently falling back to the Lead model, because silent fallback would hide a misconfiguration and defeat cross-model verification.
+The Reviewer supports optional model and thinking-level overrides so teams can pair the Worker with a stronger or decorrelated Reviewer without changing the Lead session's model. Overrides resolve and check credentials before starting the Worker instead of silently falling back to the Lead model, because silent fallback would hide a misconfiguration and defeat cross-model review.
 
-Slash-command selections persist as tri-state `coo_verifier_config` custom session entries so `/resume` and `/tree` restore branch-local choices and an explicit reset overrides startup flags or environment variables. `/coo-verifier-thinking` uses `ctx.ui.select` instead of `ThinkingSelectorComponent` so it can offer an explicit inherit row and bare level names without model-specific token estimates or main-session shortcut hints.
+Slash-command selections persist as tri-state `coo_reviewer_config` custom session entries so `/resume` and `/tree` restore branch-local choices and an explicit reset overrides startup flags or environment variables. `/coo-reviewer-thinking` uses `ctx.ui.select` instead of `ThinkingSelectorComponent` so it can offer an explicit inherit row and bare level names without model-specific token estimates or main-session shortcut hints.
 
-## Lead-Verifier review
+## Lead-Reviewer review
 
-`prompts/lead_verifier.txt` and its session are separate from the Worker-Verifier because the Lead-Verifier reviews an agent response against the user's request and workspace rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two verifier contexts must not mix; it still shares the Verifier session setup and model/thinking override resolution.
+`prompts/lead_reviewer.txt` and its session are separate from the Worker-Reviewer because the Lead-Reviewer reviews an agent response against the user's request and workspace rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two reviewer contexts must not mix; it still shares the Reviewer session setup and model/thinking override resolution.
 
 The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
 
 The retained session stays warm across repeated reviews in one user cycle because earlier review findings and workspace context remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, and failed reviews so context cannot leak across branches, requests, or failed attempts.
 
-Verifier model or thinking overrides, and inherited Lead model or thinking changes, update the retained session in place instead of restarting it because discarding the transcript would lose review context; if the host cannot apply the new selection, the session is cleared and the review fails so stale settings are never used silently.
+Reviewer model or thinking overrides, and inherited Lead model or thinking changes, update the retained session in place instead of restarting it because discarding the transcript would lose review context; if the host cannot apply the new selection, the session is cleared and the review fails so stale settings are never used silently.
 
 An in-flight review is aborted and awaited before a new Lead turn or reset proceeds because review and Lead turns must stay sequential and an aborted review must not report failure or hand off a canceled report.

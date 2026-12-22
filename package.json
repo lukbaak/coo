@@ -2,7 +2,7 @@
     "name": "coo",
     "version": "0.1.0",
     "private": true,
-    "description": "A sequential Lead / Worker / Verifier coding agent for Pi",
+    "description": "A sequential Lead / Worker / Reviewer coding agent for Pi",
     "type": "module",
     "keywords": [
         "pi-package"

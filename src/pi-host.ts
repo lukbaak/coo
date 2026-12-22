@@ -19,29 +19,29 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static, type TSchema } from "typebox";
 import type { WorkerAction } from "./action-journal.ts";
-import { LEAD_VERIFIER_SYSTEM_PROMPT, VERIFIER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
+import { LEAD_REVIEWER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
 import type {
     AgentHost,
-    LeadVerifierAgent,
-    LeadVerifierModelSelection,
+    LeadReviewerAgent,
+    LeadReviewerModelSelection,
     SubagentCallbacks,
-    VerifierAgent,
-    VerifierReport,
+    ReviewerAgent,
+    ReviewerReport,
     WorkerAgent,
 } from "./agent-host.ts";
 import {
     parseThinkingLevel,
     VALID_THINKING_LEVELS,
     type ThinkingLevel,
-    type VerifierModelOverrides,
-} from "./verifier-overrides.ts";
+    type ReviewerModelOverrides,
+} from "./reviewer-overrides.ts";
 
-export { parseThinkingLevel, type ThinkingLevel, type VerifierModelOverrides };
+export { parseThinkingLevel, type ThinkingLevel, type ReviewerModelOverrides };
 
 export type CallableTool = ExtensionToolContext["tools"][number];
 export type ToolCallOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
 
-export interface ResolvedVerifierModelSelection {
+export interface ResolvedReviewerModelSelection {
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
     parsedThinkingLevel?: ThinkingLevel;
@@ -64,8 +64,8 @@ export interface PiHostConfig {
     cwd: string;
     model: ExtensionContext["model"];
     thinkingLevel: ExtensionContext["thinkingLevel"];
-    verifierModel?: ExtensionContext["model"];
-    verifierThinkingLevel?: ExtensionContext["thinkingLevel"];
+    reviewerModel?: ExtensionContext["model"];
+    reviewerThinkingLevel?: ExtensionContext["thinkingLevel"];
     modelRuntime: ModelRuntime;
     projectTrusted: boolean;
     onWarning: (message: string) => void;
@@ -73,7 +73,7 @@ export interface PiHostConfig {
 }
 
 export interface SubagentDefinition {
-    label: "Worker" | "Verifier";
+    label: "Worker" | "Reviewer";
     systemPrompt: string;
     model?: ExtensionContext["model"];
     thinkingLevel?: ExtensionContext["thinkingLevel"];
@@ -88,10 +88,10 @@ export interface SubagentDefinition {
 const BASE_REQUIRED_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 const SUBAGENT_DENY_TOOLS = ["coo_delegate", "powershell"];
 const WORKER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
-const VERIFIER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
-const VERIFIER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];
-const LEAD_VERIFIER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
-const LEAD_VERIFIER_REQUIRED_TOOLS = BASE_REQUIRED_TOOLS;
+const REVIEWER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
+const REVIEWER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];
+const LEAD_REVIEWER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
+const LEAD_REVIEWER_REQUIRED_TOOLS = BASE_REQUIRED_TOOLS;
 const FORWARD_EXCLUDED_TOOLS = new Set([
     ...BASE_REQUIRED_TOOLS,
     ...SUBAGENT_DENY_TOOLS,
@@ -212,22 +212,22 @@ export function createForwardedTools(
     return forwardedTools;
 }
 
-export function verifierToolSetErrorMessage(activeTools: string[]): string | undefined {
+export function reviewerToolSetErrorMessage(activeTools: string[]): string | undefined {
     if (
-        VERIFIER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
-        VERIFIER_DENY_TOOLS.some((name) => activeTools.includes(name))
+        REVIEWER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
+        REVIEWER_DENY_TOOLS.some((name) => activeTools.includes(name))
     ) {
-        return "Verifier session did not activate the expected verification tool set.";
+        return "Reviewer session did not activate the expected review tool set.";
     }
     return undefined;
 }
 
-export function leadVerifierToolSetErrorMessage(activeTools: string[]): string | undefined {
+export function leadReviewerToolSetErrorMessage(activeTools: string[]): string | undefined {
     if (
-        LEAD_VERIFIER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
-        LEAD_VERIFIER_DENY_TOOLS.some((name) => activeTools.includes(name))
+        LEAD_REVIEWER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
+        LEAD_REVIEWER_DENY_TOOLS.some((name) => activeTools.includes(name))
     ) {
-        return "Lead-Verifier session did not activate the expected verification tool set.";
+        return "Lead-Reviewer session did not activate the expected review tool set.";
     }
     return undefined;
 }
@@ -428,7 +428,7 @@ export function formatContextUsage(contextUsage: ContextUsage): string {
 }
 
 export function formatContextUsageActivityLine(
-    label: "Worker" | "Verifier",
+    label: "Worker" | "Reviewer",
     contextUsage: ContextUsage,
     now: Date = new Date(),
 ): string {
@@ -449,7 +449,7 @@ function operationKeyFromToolCallId(toolCallId: string): string {
 }
 
 export function activityFromSessionEvent(
-    label: "Worker" | "Verifier",
+    label: "Worker" | "Reviewer",
     event: AgentSessionEvent,
     now: Date = new Date(),
 ): string | undefined {
@@ -566,14 +566,14 @@ async function createPiWorker(
 const verdictValueSchema = Type.Unsafe<"clean" | "changes_requested">({
     type: "string",
     enum: ["clean", "changes_requested"],
-    description: "Verification verdict.",
+    description: "Review verdict.",
 });
 
 export const verdictSchema = Type.Object(
     {
         verdict: verdictValueSchema,
         report: Type.String({
-            description: "Non-empty verification report.",
+            description: "Non-empty review report.",
         }),
     },
     { additionalProperties: false },
@@ -581,25 +581,25 @@ export const verdictSchema = Type.Object(
 
 export type VerdictParameters = Static<typeof verdictSchema>;
 
-export function toVerifierReport(parameters: VerdictParameters): VerifierReport {
+export function toReviewerReport(parameters: VerdictParameters): ReviewerReport {
     const report = parameters.report.trim();
     if (!report) {
-        throw new Error("submit_verdict requires a non-empty report.");
+        throw new Error("submit_verdict requires a non-empty review report.");
     }
     return parameters.verdict === "clean" ? { summary: report } : { changeRequest: report };
 }
 
-function fallbackVerifierReport(): VerifierReport {
+function fallbackReviewerReport(): ReviewerReport {
     return {
-        summary: "The Verifier finished without calling submit_verdict.",
-        protocolError: "The Verifier did not submit a structured verdict after one recovery prompt.",
+        summary: "The Reviewer finished without calling submit_verdict.",
+        protocolError: "The Reviewer did not submit a structured verdict after one recovery prompt.",
     };
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    'You ended the verification turn without calling submit_verdict. Call submit_verdict now with your verdict and report. Do not perform additional review or other tool calls.';
+    'You ended the review turn without calling submit_verdict. Call submit_verdict now with your verdict and report. Do not perform additional review or other tool calls.';
 
-interface VerifierSessionSetup {
+interface ReviewerSessionSetup {
     systemPrompt: string;
     excludeTools: string[];
     extraTools?: Array<ToolDefinition<any, any, any>>;
@@ -607,14 +607,14 @@ interface VerifierSessionSetup {
     callbacks: SubagentCallbacks;
 }
 
-async function createVerifierSubagentSession(
+async function createReviewerSubagentSession(
     config: PiHostConfig,
-    setup: VerifierSessionSetup,
+    setup: ReviewerSessionSetup,
 ): Promise<AgentSession> {
-    const activeModel = config.verifierModel ?? config.model;
-    const activeThinkingLevel = config.verifierThinkingLevel ?? config.thinkingLevel;
+    const activeModel = config.reviewerModel ?? config.model;
+    const activeThinkingLevel = config.reviewerThinkingLevel ?? config.thinkingLevel;
     const session = await createSubagentSession(config, {
-        label: "Verifier",
+        label: "Reviewer",
         systemPrompt: setup.systemPrompt,
         model: activeModel,
         thinkingLevel: activeThinkingLevel,
@@ -633,42 +633,42 @@ async function createVerifierSubagentSession(
     if ((modelsDiffer(activeModel, config.model) || activeThinkingLevel !== config.thinkingLevel) && activeModel) {
         const thinkingSuffix = activeThinkingLevel ? `:${activeThinkingLevel}` : "";
         setup.callbacks.onActivity?.(
-            `Verifier model: ${activeModel.provider}/${activeModel.id}${thinkingSuffix}`,
+            `Reviewer model: ${activeModel.provider}/${activeModel.id}${thinkingSuffix}`,
         );
     }
     return session;
 }
 
-async function createPiVerdictVerifier(
+async function createPiVerdictReviewer(
     config: PiHostConfig,
     systemPrompt: string,
     callbacks: SubagentCallbacks = {},
-): Promise<VerifierAgent> {
-    let capturedVerdict: VerifierReport | undefined;
+): Promise<ReviewerAgent> {
+    let capturedVerdict: ReviewerReport | undefined;
     let disposed = false;
 
-    const submitVerdictTool: ToolDefinition<typeof verdictSchema, VerifierReport> = {
+    const submitVerdictTool: ToolDefinition<typeof verdictSchema, ReviewerReport> = {
         name: "submit_verdict",
-        label: "Submit Verification Report",
-        description: "Submit the final verification verdict and end this review pass.",
+        label: "Submit Reviewer Report",
+        description: "Submit the final review verdict and end this review pass.",
         executionMode: "sequential",
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         async execute(_toolCallId, parameters: VerdictParameters) {
-            capturedVerdict = toVerifierReport(parameters);
+            capturedVerdict = toReviewerReport(parameters);
             return {
-                content: [{ type: "text", text: "Verification report recorded." }],
+                content: [{ type: "text", text: "Reviewer report recorded." }],
                 details: capturedVerdict,
                 terminate: true,
             };
         },
     };
 
-    const session = await createVerifierSubagentSession(config, {
+    const session = await createReviewerSubagentSession(config, {
         systemPrompt,
-        excludeTools: VERIFIER_DENY_TOOLS,
+        excludeTools: REVIEWER_DENY_TOOLS,
         extraTools: [submitVerdictTool],
-        validateToolSet: verifierToolSetErrorMessage,
+        validateToolSet: reviewerToolSetErrorMessage,
         callbacks,
     });
     const sessionTurnState = trackSessionTurnState(session);
@@ -677,27 +677,27 @@ async function createPiVerdictVerifier(
     });
 
     return {
-        async verify(promptText, signal) {
+        async review(promptText, signal) {
             capturedVerdict = undefined;
             sessionTurnState.clear();
             await promptWithAbort(session, promptText, signal);
             if (signal?.aborted) throw new Error("Task aborted.");
             const firstFailure = sessionTurnState.getError();
-            if (firstFailure) throw new Error(`Verifier run failed: ${firstFailure}`);
+            if (firstFailure) throw new Error(`Reviewer run failed: ${firstFailure}`);
             if (!sessionTurnState.sawAssistantTurn()) {
-                throw new Error("Verifier run completed without an assistant turn.");
+                throw new Error("Reviewer run completed without an assistant turn.");
             }
             if (!capturedVerdict) {
                 sessionTurnState.clear();
                 await promptWithAbort(session, VERDICT_RECOVERY_PROMPT, signal);
                 if (signal?.aborted) throw new Error("Task aborted.");
                 const recoveryFailure = sessionTurnState.getError();
-                if (recoveryFailure) throw new Error(`Verifier run failed: ${recoveryFailure}`);
+                if (recoveryFailure) throw new Error(`Reviewer run failed: ${recoveryFailure}`);
                 if (!sessionTurnState.sawAssistantTurn()) {
-                    throw new Error("Verifier recovery completed without an assistant turn.");
+                    throw new Error("Reviewer recovery completed without an assistant turn.");
                 }
             }
-            return capturedVerdict ?? fallbackVerifierReport();
+            return capturedVerdict ?? fallbackReviewerReport();
         },
         dispose() {
             if (disposed) return;
@@ -707,16 +707,16 @@ async function createPiVerdictVerifier(
     };
 }
 
-async function createPiVerifier(
+async function createPiReviewer(
     config: PiHostConfig,
     callbacks: SubagentCallbacks = {},
-): Promise<VerifierAgent> {
-    return createPiVerdictVerifier(config, VERIFIER_SYSTEM_PROMPT, callbacks);
+): Promise<ReviewerAgent> {
+    return createPiVerdictReviewer(config, REVIEWER_SYSTEM_PROMPT, callbacks);
 }
 
-function resolveLeadVerifierModelSelection(
+function resolveLeadReviewerModelSelection(
     config: PiHostConfig,
-    selection: LeadVerifierModelSelection,
+    selection: LeadReviewerModelSelection,
 ): { model: ExtensionContext["model"]; thinkingLevel: ExtensionContext["thinkingLevel"] } {
     const modelReference = selection.model;
     let inheritedModel: ExtensionContext["model"] = undefined;
@@ -734,7 +734,7 @@ function resolveLeadVerifierModelSelection(
     const inheritedThinkingLevel = selection.thinkingLevel
         ? parseThinkingLevel(selection.thinkingLevel)
         : undefined;
-    const resolved = resolveVerifierModelSelection({
+    const resolved = resolveReviewerModelSelection({
         defaultModel: inheritedModel,
         defaultThinkingLevel: inheritedThinkingLevel,
         modelRuntime: config.modelRuntime,
@@ -742,21 +742,21 @@ function resolveLeadVerifierModelSelection(
     });
     if (!resolved.model && modelReference) {
         throw new Error(
-            `Verifier model "${modelReference.provider}/${modelReference.id}" could not be resolved.`,
+            `Reviewer model "${modelReference.provider}/${modelReference.id}" could not be resolved.`,
         );
     }
     return { model: resolved.model, thinkingLevel: resolved.thinkingLevel };
 }
 
-async function createPiLeadVerifier(
+async function createPiLeadReviewer(
     config: PiHostConfig,
     callbacks: SubagentCallbacks = {},
-): Promise<LeadVerifierAgent> {
+): Promise<LeadReviewerAgent> {
     let disposed = false;
-    const session = await createVerifierSubagentSession(config, {
-        systemPrompt: LEAD_VERIFIER_SYSTEM_PROMPT,
-        excludeTools: LEAD_VERIFIER_DENY_TOOLS,
-        validateToolSet: leadVerifierToolSetErrorMessage,
+    const session = await createReviewerSubagentSession(config, {
+        systemPrompt: LEAD_REVIEWER_SYSTEM_PROMPT,
+        excludeTools: LEAD_REVIEWER_DENY_TOOLS,
+        validateToolSet: leadReviewerToolSetErrorMessage,
         callbacks,
     });
     const sessionTurnState = trackSessionTurnState(session);
@@ -767,18 +767,18 @@ async function createPiLeadVerifier(
             await promptWithAbort(session, promptText, signal);
             if (signal?.aborted) throw new Error("Task aborted.");
             const failure = sessionTurnState.getError();
-            if (failure) throw new Error(`Lead-Verifier run failed: ${failure}`);
+            if (failure) throw new Error(`Lead-Reviewer run failed: ${failure}`);
             if (!sessionTurnState.sawAssistantTurn()) {
-                throw new Error("Lead-Verifier run completed without an assistant turn.");
+                throw new Error("Lead-Reviewer run completed without an assistant turn.");
             }
             const reviewText = sessionTurnState.lastAssistantText().trim();
             if (!reviewText) {
-                throw new Error("Lead-Verifier run completed without a review.");
+                throw new Error("Lead-Reviewer run completed without a review.");
             }
             return reviewText;
         },
         async applyModelSelection(selection) {
-            const resolved = resolveLeadVerifierModelSelection(config, selection);
+            const resolved = resolveLeadReviewerModelSelection(config, selection);
             if (resolved.model && modelsDiffer(resolved.model, session.model)) {
                 await session.setModel(resolved.model);
             }
@@ -806,12 +806,12 @@ function modelsDiffer(
     return first.provider !== second.provider || first.id !== second.id;
 }
 
-export function resolveVerifierModelSelection(options: {
+export function resolveReviewerModelSelection(options: {
     defaultModel: ExtensionContext["model"];
     defaultThinkingLevel: ExtensionContext["thinkingLevel"];
     modelRuntime: ModelRuntime;
-    overrides?: VerifierModelOverrides;
-}): ResolvedVerifierModelSelection {
+    overrides?: ReviewerModelOverrides;
+}): ResolvedReviewerModelSelection {
     const modelPattern = options.overrides?.modelPattern?.trim() || undefined;
     const thinkingLevelInput = options.overrides?.thinkingLevel?.trim() || undefined;
 
@@ -820,7 +820,7 @@ export function resolveVerifierModelSelection(options: {
         explicitThinkingLevel = parseThinkingLevel(thinkingLevelInput);
         if (!explicitThinkingLevel) {
             throw new Error(
-                `Invalid Verifier thinking level "${thinkingLevelInput}". Expected one of: ${VALID_THINKING_LEVELS.join(", ")}.`,
+                `Invalid Reviewer thinking level "${thinkingLevelInput}". Expected one of: ${VALID_THINKING_LEVELS.join(", ")}.`,
             );
         }
     }
@@ -840,7 +840,7 @@ export function resolveVerifierModelSelection(options: {
         modelRuntime: options.modelRuntime,
     });
     if (resolved.error || !resolved.model) {
-        throw new Error(resolved.error ?? `Verifier model "${modelPattern}" could not be resolved.`);
+        throw new Error(resolved.error ?? `Reviewer model "${modelPattern}" could not be resolved.`);
     }
 
     return {
@@ -855,7 +855,7 @@ export function resolveVerifierModelSelection(options: {
 export async function createPiHost(
     extensionContext: ExtensionContext,
     leadTools?: LeadToolsSource,
-    verifierOverrides?: VerifierModelOverrides,
+    reviewerOverrides?: ReviewerModelOverrides,
 ): Promise<AgentHost> {
     const onWarning = (message: string) => {
         const activeToolContext = leadTools?.getActiveToolContext() ?? extensionContext;
@@ -863,20 +863,20 @@ export async function createPiHost(
         else console.warn(`[coo] ${message}`);
     };
     const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
-    const verifierSelection = resolveVerifierModelSelection({
+    const reviewerSelection = resolveReviewerModelSelection({
         defaultModel: extensionContext.model,
         defaultThinkingLevel: extensionContext.thinkingLevel,
         modelRuntime,
-        overrides: verifierOverrides,
+        overrides: reviewerOverrides,
     });
-    for (const warning of verifierSelection.warnings) {
-        onWarning(`Verifier model override: ${warning}`);
+    for (const warning of reviewerSelection.warnings) {
+        onWarning(`Reviewer model override: ${warning}`);
     }
-    if (verifierOverrides?.modelPattern?.trim() && verifierSelection.model) {
-        const auth = await modelRuntime.getAuth(verifierSelection.model);
+    if (reviewerOverrides?.modelPattern?.trim() && reviewerSelection.model) {
+        const auth = await modelRuntime.getAuth(reviewerSelection.model);
         if (!auth) {
             throw new Error(
-                `Verifier model "${verifierSelection.model.provider}/${verifierSelection.model.id}" cannot run because provider "${verifierSelection.model.provider}" is not configured.`,
+                `Reviewer model "${reviewerSelection.model.provider}/${reviewerSelection.model.id}" cannot run because provider "${reviewerSelection.model.provider}" is not configured.`,
             );
         }
     }
@@ -884,8 +884,8 @@ export async function createPiHost(
         cwd: extensionContext.cwd,
         model: extensionContext.model,
         thinkingLevel: extensionContext.thinkingLevel,
-        verifierModel: verifierSelection.model,
-        verifierThinkingLevel: verifierSelection.thinkingLevel,
+        reviewerModel: reviewerSelection.model,
+        reviewerThinkingLevel: reviewerSelection.thinkingLevel,
         modelRuntime,
         projectTrusted: extensionContext.isProjectTrusted(),
         onWarning,
@@ -893,7 +893,7 @@ export async function createPiHost(
     };
     return {
         createWorker: (callbacks) => createPiWorker(config, callbacks),
-        createVerifier: (callbacks) => createPiVerifier(config, callbacks),
-        createLeadVerifier: (callbacks) => createPiLeadVerifier(config, callbacks),
+        createReviewer: (callbacks) => createPiReviewer(config, callbacks),
+        createLeadReviewer: (callbacks) => createPiLeadReviewer(config, callbacks),
     };
 }

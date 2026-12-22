@@ -17,14 +17,14 @@ export interface WorkerAgent {
     dispose(): void;
 }
 
-export interface VerifierReport {
+export interface ReviewerReport {
     summary?: string;
     changeRequest?: string;
     protocolError?: string;
 }
 
-export interface VerifierAgent {
-    verify(promptText: string, signal?: AbortSignal): Promise<VerifierReport>;
+export interface ReviewerAgent {
+    review(promptText: string, signal?: AbortSignal): Promise<ReviewerReport>;
     dispose(): void;
 }
 
@@ -33,7 +33,7 @@ export interface AgentModelIdentity {
     id: string;
 }
 
-export interface LeadVerifierModelSelection {
+export interface LeadReviewerModelSelection {
     model: AgentModelIdentity | undefined;
     thinkingLevel: string | undefined;
     overrides: {
@@ -42,14 +42,14 @@ export interface LeadVerifierModelSelection {
     };
 }
 
-export interface LeadVerifierAgent {
+export interface LeadReviewerAgent {
     review(promptText: string, signal?: AbortSignal): Promise<string>;
-    applyModelSelection(selection: LeadVerifierModelSelection): Promise<void>;
+    applyModelSelection(selection: LeadReviewerModelSelection): Promise<void>;
     dispose(): void;
 }
 
 export interface AgentHost {
     createWorker(options?: SubagentCallbacks): Promise<WorkerAgent>;
-    createVerifier(options?: SubagentCallbacks): Promise<VerifierAgent>;
-    createLeadVerifier(options?: SubagentCallbacks): Promise<LeadVerifierAgent>;
+    createReviewer(options?: SubagentCallbacks): Promise<ReviewerAgent>;
+    createLeadReviewer(options?: SubagentCallbacks): Promise<LeadReviewerAgent>;
 }

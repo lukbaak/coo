@@ -2,21 +2,21 @@ import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-a
 
 export type ThinkingLevel = NonNullable<ExtensionContext["thinkingLevel"]>;
 
-export interface VerifierModelOverrides {
+export interface ReviewerModelOverrides {
     modelPattern?: string;
     thinkingLevel?: string;
 }
 
-export interface SessionVerifierOverrides {
+export interface SessionReviewerOverrides {
     modelPattern?: string | null;
     thinkingLevel?: ThinkingLevel | null;
 }
 
-export const VERIFIER_OVERRIDE_ENTRY_TYPE = "coo_verifier_config";
-export const VERIFIER_MODEL_FLAG = "coo-verifier-model";
-export const VERIFIER_THINKING_FLAG = "coo-verifier-thinking";
-export const VERIFIER_MODEL_ENV = "COO_VERIFIER_MODEL";
-export const VERIFIER_THINKING_ENV = "COO_VERIFIER_THINKING";
+export const REVIEWER_OVERRIDE_ENTRY_TYPE = "coo_reviewer_config";
+export const REVIEWER_MODEL_FLAG = "coo-reviewer-model";
+export const REVIEWER_THINKING_FLAG = "coo-reviewer-thinking";
+export const REVIEWER_MODEL_ENV = "COO_REVIEWER_MODEL";
+export const REVIEWER_THINKING_ENV = "COO_REVIEWER_THINKING";
 
 export const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = [
     "off",
@@ -50,10 +50,10 @@ function stripThinkingSuffix(modelPattern: string): string {
     return parseThinkingLevel(suffix) ? modelPattern.slice(0, colonIndex) : modelPattern;
 }
 
-export function mergeSessionVerifierOverrides(
-    current: SessionVerifierOverrides,
-    patch: SessionVerifierOverrides,
-): SessionVerifierOverrides {
+export function mergeSessionReviewerOverrides(
+    current: SessionReviewerOverrides,
+    patch: SessionReviewerOverrides,
+): SessionReviewerOverrides {
     return {
         ...current,
         ...("modelPattern" in patch ? { modelPattern: patch.modelPattern } : {}),
@@ -61,12 +61,12 @@ export function mergeSessionVerifierOverrides(
     };
 }
 
-export function readSessionVerifierOverrides(entries: readonly SessionEntry[]): SessionVerifierOverrides {
-    let state: SessionVerifierOverrides = {};
+export function readSessionReviewerOverrides(entries: readonly SessionEntry[]): SessionReviewerOverrides {
+    let state: SessionReviewerOverrides = {};
     for (const entry of entries) {
-        if (entry.type !== "custom" || entry.customType !== VERIFIER_OVERRIDE_ENTRY_TYPE) continue;
+        if (entry.type !== "custom" || entry.customType !== REVIEWER_OVERRIDE_ENTRY_TYPE) continue;
         if (!isRecord(entry.data)) continue;
-        const patch: SessionVerifierOverrides = {};
+        const patch: SessionReviewerOverrides = {};
         if ("modelPattern" in entry.data) {
             const rawModel = entry.data.modelPattern;
             if (rawModel === null) {
@@ -84,18 +84,18 @@ export function readSessionVerifierOverrides(entries: readonly SessionEntry[]): 
                 if (parsed) patch.thinkingLevel = parsed;
             }
         }
-        state = mergeSessionVerifierOverrides(state, patch);
+        state = mergeSessionReviewerOverrides(state, patch);
     }
     return state;
 }
 
-export function resolveEffectiveVerifierOverrides(
+export function resolveEffectiveReviewerOverrides(
     getFlagValue: (name: string) => boolean | string | undefined,
-    sessionOverrides: SessionVerifierOverrides = {},
+    sessionOverrides: SessionReviewerOverrides = {},
     env: Readonly<Record<string, string | undefined>> = process.env,
-): VerifierModelOverrides {
-    const flagModel = getFlagValue(VERIFIER_MODEL_FLAG);
-    const flagThinking = getFlagValue(VERIFIER_THINKING_FLAG);
+): ReviewerModelOverrides {
+    const flagModel = getFlagValue(REVIEWER_MODEL_FLAG);
+    const flagThinking = getFlagValue(REVIEWER_THINKING_FLAG);
 
     let modelPattern: string | undefined;
     if (sessionOverrides.modelPattern === null) {
@@ -104,7 +104,7 @@ export function resolveEffectiveVerifierOverrides(
         modelPattern = sessionOverrides.modelPattern.trim() || undefined;
     } else {
         modelPattern =
-            (typeof flagModel === "string" ? flagModel.trim() : "") || env[VERIFIER_MODEL_ENV]?.trim() || undefined;
+            (typeof flagModel === "string" ? flagModel.trim() : "") || env[REVIEWER_MODEL_ENV]?.trim() || undefined;
     }
 
     let thinkingLevel: string | undefined;
@@ -115,7 +115,7 @@ export function resolveEffectiveVerifierOverrides(
     } else {
         thinkingLevel =
             (typeof flagThinking === "string" ? flagThinking.trim() : "") ||
-            env[VERIFIER_THINKING_ENV]?.trim() ||
+            env[REVIEWER_THINKING_ENV]?.trim() ||
             undefined;
     }
 
@@ -125,17 +125,17 @@ export function resolveEffectiveVerifierOverrides(
     };
 }
 
-export function formatIdleLeadStatus(overrides: VerifierModelOverrides): string {
+export function formatIdleLeadStatus(overrides: ReviewerModelOverrides): string {
     const modelPattern = overrides.modelPattern?.trim();
     const thinkingLevel = overrides.thinkingLevel?.trim();
     if (modelPattern && thinkingLevel) {
-        return `coo: lead (verifier: ${stripThinkingSuffix(modelPattern)}:${thinkingLevel})`;
+        return `coo: lead (reviewer: ${stripThinkingSuffix(modelPattern)}:${thinkingLevel})`;
     }
     if (modelPattern) {
-        return `coo: lead (verifier: ${modelPattern})`;
+        return `coo: lead (reviewer: ${modelPattern})`;
     }
     if (thinkingLevel) {
-        return `coo: lead (verifier thinking: ${thinkingLevel})`;
+        return `coo: lead (reviewer thinking: ${thinkingLevel})`;
     }
     return "coo: lead";
 }

@@ -1,9 +1,9 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { LeadVerifierAgent, LeadVerifierModelSelection } from "./agent-host.ts";
-import { parseThinkingLevel } from "./verifier-overrides.ts";
+import type { LeadReviewerAgent, LeadReviewerModelSelection } from "./agent-host.ts";
+import { parseThinkingLevel } from "./reviewer-overrides.ts";
 
-export const LEAD_VERIFIER_REPORT_ENTRY_TYPE = "coo_lead_verifier_review";
-export const LEAD_VERIFIER_HANDOFF_MARKER = "[coo lead-verifier review]";
+export const LEAD_REVIEWER_REPORT_ENTRY_TYPE = "coo_lead_reviewer_report";
+export const LEAD_REVIEWER_HANDOFF_MARKER = "[coo lead-reviewer report]";
 
 export type LeadReviewContextResult =
     | { kind: "found"; userRequest: string; leadResponse: string }
@@ -24,8 +24,8 @@ function contentText(content: unknown): string {
     return textParts.join("\n");
 }
 
-export function isLeadVerifierHandoffText(text: string): boolean {
-    return text.trimStart().toLowerCase().startsWith(LEAD_VERIFIER_HANDOFF_MARKER);
+export function isLeadReviewerHandoffText(text: string): boolean {
+    return text.trimStart().toLowerCase().startsWith(LEAD_REVIEWER_HANDOFF_MARKER);
 }
 
 export function extractLeadReviewContext(entries: readonly SessionEntry[]): LeadReviewContextResult {
@@ -38,7 +38,7 @@ export function extractLeadReviewContext(entries: readonly SessionEntry[]): Lead
         const message = entry.message;
         if (message.role === "user") {
             const text = contentText(message.content).trim();
-            if (!text || isLeadVerifierHandoffText(text)) return;
+            if (!text || isLeadReviewerHandoffText(text)) return;
             latestUserRequest = text;
             latestUserRequestIndex = index;
             return;
@@ -57,7 +57,7 @@ export function extractLeadReviewContext(entries: readonly SessionEntry[]): Lead
     return { kind: "found", userRequest: latestUserRequest, leadResponse: latestLeadResponse };
 }
 
-export function formatLeadVerifierInitialPrompt(userRequest: string, leadResponse: string): string {
+export function formatLeadReviewerInitialPrompt(userRequest: string, leadResponse: string): string {
     return [
         "# Review",
         "",
@@ -73,7 +73,7 @@ export function formatLeadVerifierInitialPrompt(userRequest: string, leadRespons
     ].join("\n");
 }
 
-export function formatLeadVerifierFollowupPrompt(leadResponse: string): string {
+export function formatLeadReviewerFollowupPrompt(leadResponse: string): string {
     return [
         "# Follow-Up Review",
         "",
@@ -85,19 +85,19 @@ export function formatLeadVerifierFollowupPrompt(leadResponse: string): string {
     ].join("\n");
 }
 
-export function formatLeadVerifierReportForUser(report: string): string {
-    return ["## Verifier Review", "", report.trim()].join("\n");
+export function formatLeadReviewerReportForUser(report: string): string {
+    return ["## Reviewer Report", "", report.trim()].join("\n");
 }
 
-export function formatLeadVerifierHandoffMessage(report: string): string {
+export function formatLeadReviewerHandoffMessage(report: string): string {
     return [
-        LEAD_VERIFIER_HANDOFF_MARKER,
+        LEAD_REVIEWER_HANDOFF_MARKER,
         "",
-        "This is a Verifier review of your previous Lead response against the user's request and the workspace.",
+        "This is a Lead-Reviewer report on your previous Lead response against the user's request and the workspace.",
         "",
-        "<verifier_review>",
+        "<reviewer_report>",
         report.trim(),
-        "</verifier_review>",
+        "</reviewer_report>",
         "",
         "Evaluate whether any follow-up action is needed. Address valid issues and explain why any issue or suggestion should not be applied.",
     ].join("\n");
@@ -109,9 +109,9 @@ function thinkingSuffixFromModelPattern(modelPattern: string): string | undefine
     return parseThinkingLevel(modelPattern.slice(colonIndex + 1));
 }
 
-export type LeadVerifierSelectionKeyInput = LeadVerifierModelSelection;
+export type LeadReviewerSelectionKeyInput = LeadReviewerModelSelection;
 
-export function leadVerifierSelectionKey(input: LeadVerifierSelectionKeyInput): string {
+export function leadReviewerSelectionKey(input: LeadReviewerSelectionKeyInput): string {
     const modelPattern = input.overrides.modelPattern?.trim() || undefined;
     const thinkingOverride = input.overrides.thinkingLevel?.trim() || undefined;
     const inheritedModel = input.model ? `${input.model.provider}/${input.model.id}` : undefined;
@@ -122,22 +122,22 @@ export function leadVerifierSelectionKey(input: LeadVerifierSelectionKeyInput): 
     });
 }
 
-export interface LeadVerifierReviewRequest {
-    modelSelection: LeadVerifierModelSelection;
+export interface LeadReviewerReviewRequest {
+    modelSelection: LeadReviewerModelSelection;
     userRequest: string;
     leadResponse: string;
-    createAgent: () => Promise<LeadVerifierAgent>;
+    createAgent: () => Promise<LeadReviewerAgent>;
     signal?: AbortSignal;
 }
 
-interface RetainedLeadVerifierSession {
-    agent: LeadVerifierAgent;
+interface RetainedLeadReviewerSession {
+    agent: LeadReviewerAgent;
     selectionKey: string;
     hasReviewContext: boolean;
 }
 
-export class LeadVerifierSessionStore {
-    private retainedSession: RetainedLeadVerifierSession | null = null;
+export class LeadReviewerSessionStore {
+    private retainedSession: RetainedLeadReviewerSession | null = null;
 
     hasRetainedSession(): boolean {
         return this.retainedSession !== null;
@@ -154,12 +154,12 @@ export class LeadVerifierSessionStore {
         return true;
     }
 
-    async runReview(request: LeadVerifierReviewRequest): Promise<string> {
+    async runReview(request: LeadReviewerReviewRequest): Promise<string> {
         if (request.signal?.aborted) {
             this.clearRetainedSession();
             throw new Error("Task aborted.");
         }
-        const selectionKey = leadVerifierSelectionKey(request.modelSelection);
+        const selectionKey = leadReviewerSelectionKey(request.modelSelection);
         let retainedSession = this.retainedSession;
         if (retainedSession && retainedSession.selectionKey !== selectionKey) {
             try {
@@ -191,8 +191,8 @@ export class LeadVerifierSessionStore {
             this.retainedSession = retainedSession;
         }
         const promptText = retainedSession.hasReviewContext
-            ? formatLeadVerifierFollowupPrompt(request.leadResponse)
-            : formatLeadVerifierInitialPrompt(request.userRequest, request.leadResponse);
+            ? formatLeadReviewerFollowupPrompt(request.leadResponse)
+            : formatLeadReviewerInitialPrompt(request.userRequest, request.leadResponse);
         try {
             const review = await retainedSession.agent.review(promptText, request.signal);
             if (request.signal?.aborted) throw new Error("Task aborted.");

@@ -8,8 +8,8 @@ const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const promptSources = [
     ["LEAD_SYSTEM_SECTION", "lead.txt"],
     ["WORKER_SYSTEM_PROMPT", "worker.txt"],
-    ["VERIFIER_SYSTEM_PROMPT", "verifier.txt"],
-    ["LEAD_VERIFIER_SYSTEM_PROMPT", "lead_verifier.txt"],
+    ["REVIEWER_SYSTEM_PROMPT", "reviewer.txt"],
+    ["LEAD_REVIEWER_SYSTEM_PROMPT", "lead_reviewer.txt"],
 ];
 const generatedPromptsPath = join(projectRoot, "src/prompts.generated.ts");
 const generatedPromptsSource = promptSources
