@@ -1,5 +1,6 @@
 export {
     LEAD_SYSTEM_SECTION,
+    LEAD_VERIFIER_SYSTEM_PROMPT,
     VERIFIER_SYSTEM_PROMPT,
     WORKER_SYSTEM_PROMPT,
 } from "./prompts.generated.ts";

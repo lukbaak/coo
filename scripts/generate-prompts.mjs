@@ -9,6 +9,7 @@ const promptSources = [
     ["LEAD_SYSTEM_SECTION", "lead.txt"],
     ["WORKER_SYSTEM_PROMPT", "worker.txt"],
     ["VERIFIER_SYSTEM_PROMPT", "verifier.txt"],
+    ["LEAD_VERIFIER_SYSTEM_PROMPT", "lead_verifier.txt"],
 ];
 const generatedPromptsPath = join(projectRoot, "src/prompts.generated.ts");
 const generatedPromptsSource = promptSources

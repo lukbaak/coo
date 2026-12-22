@@ -28,7 +28,28 @@ export interface VerifierAgent {
     dispose(): void;
 }
 
+export interface AgentModelIdentity {
+    provider: string;
+    id: string;
+}
+
+export interface LeadVerifierModelSelection {
+    model: AgentModelIdentity | undefined;
+    thinkingLevel: string | undefined;
+    overrides: {
+        modelPattern?: string;
+        thinkingLevel?: string;
+    };
+}
+
+export interface LeadVerifierAgent {
+    review(promptText: string, signal?: AbortSignal): Promise<string>;
+    applyModelSelection(selection: LeadVerifierModelSelection): Promise<void>;
+    dispose(): void;
+}
+
 export interface AgentHost {
     createWorker(options?: SubagentCallbacks): Promise<WorkerAgent>;
     createVerifier(options?: SubagentCallbacks): Promise<VerifierAgent>;
+    createLeadVerifier(options?: SubagentCallbacks): Promise<LeadVerifierAgent>;
 }

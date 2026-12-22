@@ -63,3 +63,15 @@ Verifier review favors workspace evidence and active falsification over the Work
 The Verifier supports optional model and thinking-level overrides so teams can pair the Worker with a stronger or decorrelated Verifier without changing the Lead session's model. Overrides resolve and check credentials before starting the Worker instead of silently falling back to the Lead model, because silent fallback would hide a misconfiguration and defeat cross-model verification.
 
 Slash-command selections persist as tri-state `coo_verifier_config` custom session entries so `/resume` and `/tree` restore branch-local choices and an explicit reset overrides startup flags or environment variables. `/coo-verifier-thinking` uses `ctx.ui.select` instead of `ThinkingSelectorComponent` so it can offer an explicit inherit row and bare level names without model-specific token estimates or main-session shortcut hints.
+
+## Lead-Verifier review
+
+`prompts/lead_verifier.txt` and its session are separate from the Worker-Verifier because the Lead-Verifier reviews an agent response against the user's request and workspace rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two verifier contexts must not mix; it still shares the Verifier session setup and model/thinking override resolution.
+
+The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
+
+The retained session stays warm across repeated reviews in one user cycle because earlier review findings and workspace context remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, and failed reviews so context cannot leak across branches, requests, or failed attempts.
+
+Verifier model or thinking overrides, and inherited Lead model or thinking changes, update the retained session in place instead of restarting it because discarding the transcript would lose review context; if the host cannot apply the new selection, the session is cleared and the review fails so stale settings are never used silently.
+
+An in-flight review is aborted and awaited before a new Lead turn or reset proceeds because review and Lead turns must stay sequential and an aborted review must not report failure or hand off a canceled report.

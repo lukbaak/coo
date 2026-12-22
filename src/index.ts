@@ -1,6 +1,8 @@
 import {
     ModelRuntime,
     ModelSelectorComponent,
+    UserMessageComponent,
+    getMarkdownTheme,
     truncateToVisualLines,
     type AgentToolResult,
     type AgentToolUpdateCallback,
@@ -13,6 +15,14 @@ import {
     type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+    extractLeadReviewContext,
+    formatLeadVerifierHandoffMessage,
+    formatLeadVerifierReportForUser,
+    isLeadVerifierHandoffText,
+    LEAD_VERIFIER_REPORT_ENTRY_TYPE,
+    LeadVerifierSessionStore,
+} from "./lead-verifier.ts";
 import {
     followupTaskSession,
     startNewTaskSession,
@@ -42,6 +52,7 @@ const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
 const VERIFIER_MODEL_COMMAND = "coo-verifier-model";
 const VERIFIER_THINKING_COMMAND = "coo-verifier-thinking";
+const LEAD_VERIFIER_REVIEW_COMMAND = "coo-review";
 
 export function resolveVerifierOverrides(
     getFlagValue: (name: string) => boolean | string | undefined,
@@ -164,7 +175,18 @@ export function renderCooToolResult(
 export default function cooExtension(extensionApi: ExtensionAPI): void {
     let activeDelegation: ActiveDelegation | null = null;
     let delegationInFlight = false;
+    let reviewInFlight = false;
+    let clearLeadVerifierAfterReview = false;
+    let awaitingLeadResponseForReviewHandoff = false;
+    let activeReviewAbortController: AbortController | null = null;
+    let activeReviewCompletion: Promise<void> | null = null;
     let sessionVerifierOverrides: SessionVerifierOverrides = {};
+    const leadVerifierSessionStore = new LeadVerifierSessionStore();
+
+    extensionApi.registerEntryRenderer<string>(LEAD_VERIFIER_REPORT_ENTRY_TYPE, (entry) => {
+        if (!entry.data || typeof entry.data !== "string") return undefined;
+        return new UserMessageComponent(formatLeadVerifierReportForUser(entry.data), getMarkdownTheme(), 1);
+    });
 
     function getCurrentVerifierOverrides(): VerifierModelOverrides {
         return resolveVerifierOverrides((name) => extensionApi.getFlag(name), process.env, sessionVerifierOverrides);
@@ -204,6 +226,168 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             }
         }
         if (extensionContext) setStatus(extensionContext, undefined);
+    }
+
+    function clearLeadVerifierSessionNow(): void {
+        clearLeadVerifierAfterReview = false;
+        leadVerifierSessionStore.clearRetainedSession();
+    }
+
+    function resetLeadVerifierReviewState(): Promise<void> | undefined {
+        awaitingLeadResponseForReviewHandoff = false;
+        if (!reviewInFlight) {
+            clearLeadVerifierSessionNow();
+            return undefined;
+        }
+        clearLeadVerifierAfterReview = true;
+        activeReviewAbortController?.abort();
+        return activeReviewCompletion ?? undefined;
+    }
+
+    function reportLeadVerifierError(extensionContext: ExtensionContext, error: unknown): void {
+        const detail = errorText(error);
+        if (extensionContext.hasUI) extensionContext.ui.notify(`Lead-Verifier review failed: ${detail}`, "error");
+        else console.error(`[coo] Lead-Verifier review failed: ${detail}`);
+    }
+
+    function reportLeadVerifierWarning(extensionContext: ExtensionContext, message: string): void {
+        if (extensionContext.hasUI) extensionContext.ui.notify(message, "warning");
+        else writeHeadlessActivity(message);
+    }
+
+    function displayLeadVerifierReview(extensionContext: ExtensionContext, report: string): void {
+        const formattedReport = formatLeadVerifierReportForUser(report);
+        extensionApi.appendEntry<string>(LEAD_VERIFIER_REPORT_ENTRY_TYPE, report);
+        if (extensionContext.hasUI && extensionContext.mode === "tui") return;
+        if (extensionContext.hasUI) {
+            extensionContext.ui.notify(formattedReport, "info");
+            return;
+        }
+        writeHeadlessActivity(formattedReport);
+    }
+
+    function confirmLeadVerifierReport(
+        extensionContext: ExtensionContext,
+        signal: AbortSignal,
+    ): Promise<boolean> {
+        if (signal.aborted) return Promise.resolve(false);
+        return new Promise<boolean>((resolve, reject) => {
+            const onAbort = () => resolve(false);
+            signal.addEventListener("abort", onAbort, { once: true });
+            let confirmation: Promise<boolean>;
+            try {
+                confirmation = extensionContext.ui.confirm(
+                    "Send review to Lead?",
+                    "Send this Verifier review report to the Lead?",
+                    { signal },
+                );
+            } catch (error) {
+                signal.removeEventListener("abort", onAbort);
+                reject(error);
+                return;
+            }
+            Promise.resolve(confirmation).then(
+                (confirmed) => {
+                    signal.removeEventListener("abort", onAbort);
+                    resolve(confirmed);
+                },
+                (error) => {
+                    signal.removeEventListener("abort", onAbort);
+                    reject(error);
+                },
+            );
+        });
+    }
+
+    async function runLeadVerifierReviewPass(
+        extensionContext: ExtensionContext,
+        reviewContext: { userRequest: string; leadResponse: string },
+    ): Promise<void> {
+        const reviewAbortController = new AbortController();
+        let resolveReviewCompletion: (() => void) | undefined;
+        const reviewCompletion = new Promise<void>((resolve) => {
+            resolveReviewCompletion = resolve;
+        });
+        activeReviewAbortController = reviewAbortController;
+        activeReviewCompletion = reviewCompletion;
+        reviewInFlight = true;
+        awaitingLeadResponseForReviewHandoff = false;
+        try {
+            setStatus(extensionContext, "coo: Lead-Verifier reviewing...");
+            const activeOverrides = getCurrentVerifierOverrides();
+            const modelSelection = {
+                model: extensionContext.model
+                    ? { provider: extensionContext.model.provider, id: extensionContext.model.id }
+                    : undefined,
+                thinkingLevel: extensionContext.thinkingLevel,
+                overrides: activeOverrides,
+            };
+            let report: string;
+            try {
+                report = await leadVerifierSessionStore.runReview({
+                    modelSelection,
+                    userRequest: reviewContext.userRequest,
+                    leadResponse: reviewContext.leadResponse,
+                    createAgent: async () => {
+                        const agentHost = await createPiHost(extensionContext, undefined, activeOverrides);
+                        return agentHost.createLeadVerifier({
+                            onToolStart: (toolName) => {
+                                setStatus(extensionContext, `coo: Lead-Verifier: ${toolName}`);
+                            },
+                            onActivity: (message) => {
+                                if (extensionContext.mode === "print") writeHeadlessActivity(message);
+                            },
+                        });
+                    },
+                    signal: reviewAbortController.signal,
+                });
+            } catch (error) {
+                if (!reviewAbortController.signal.aborted) {
+                    awaitingLeadResponseForReviewHandoff = false;
+                    clearLeadVerifierAfterReview = true;
+                    reportLeadVerifierError(extensionContext, error);
+                }
+                return;
+            }
+            if (reviewAbortController.signal.aborted) return;
+            displayLeadVerifierReview(extensionContext, report);
+            if (!extensionContext.hasUI) {
+                writeHeadlessActivity(
+                    "No UI is available to confirm sending the Verifier review report to the Lead.",
+                );
+                return;
+            }
+            const confirmed = await confirmLeadVerifierReport(extensionContext, reviewAbortController.signal);
+            if (!confirmed || reviewAbortController.signal.aborted) {
+                awaitingLeadResponseForReviewHandoff = false;
+                return;
+            }
+            awaitingLeadResponseForReviewHandoff = true;
+            extensionApi.sendUserMessage(formatLeadVerifierHandoffMessage(report));
+        } catch (error) {
+            if (!reviewAbortController.signal.aborted) {
+                awaitingLeadResponseForReviewHandoff = false;
+                clearLeadVerifierAfterReview = true;
+                reportLeadVerifierError(extensionContext, error);
+            }
+        } finally {
+            try {
+                if (activeReviewAbortController === reviewAbortController) {
+                    activeReviewAbortController = null;
+                }
+                if (clearLeadVerifierAfterReview || reviewAbortController.signal.aborted) {
+                    clearLeadVerifierAfterReview = false;
+                    leadVerifierSessionStore.clearRetainedSession();
+                }
+                setIdleStatus(extensionContext);
+            } finally {
+                if (activeReviewCompletion === reviewCompletion) {
+                    activeReviewCompletion = null;
+                }
+                reviewInFlight = false;
+                resolveReviewCompletion?.();
+            }
+        }
     }
 
     function createDelegationCallbacks(
@@ -348,6 +532,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 commandContext.ui.notify("Cannot change Verifier settings while a delegation is running.", "warning");
                 return;
             }
+            if (reviewInFlight) {
+                commandContext.ui.notify("Cannot change Verifier settings while a review is running.", "warning");
+                return;
+            }
             const trimmedArgs = args.trim();
             if (trimmedArgs && isResetKeyword(trimmedArgs)) {
                 persistVerifierOverrides({ modelPattern: null }, commandContext);
@@ -426,6 +614,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 commandContext.ui.notify("Cannot change Verifier settings while a delegation is running.", "warning");
                 return;
             }
+            if (reviewInFlight) {
+                commandContext.ui.notify("Cannot change Verifier settings while a review is running.", "warning");
+                return;
+            }
             const trimmedArgs = args.trim();
             if (trimmedArgs) {
                 if (isResetKeyword(trimmedArgs)) {
@@ -472,6 +664,39 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             }
             persistVerifierOverrides({ thinkingLevel: matched.value }, commandContext);
             commandContext.ui.notify(`Verifier thinking level set to ${matched.value}.`, "info");
+        },
+    });
+
+    extensionApi.registerCommand(LEAD_VERIFIER_REVIEW_COMMAND, {
+        description: "Run one Lead-Verifier review of the latest Lead response",
+        handler: async (args, commandContext) => {
+            const trimmedArgs = args.trim();
+            if (trimmedArgs) {
+                commandContext.ui.notify("/coo-review does not take arguments.", "warning");
+                return;
+            }
+            if (delegationInFlight) {
+                commandContext.ui.notify("Cannot run a Lead-Verifier review while a delegation is running.", "warning");
+                return;
+            }
+            if (reviewInFlight) {
+                commandContext.ui.notify("A Lead-Verifier review is already running.", "warning");
+                return;
+            }
+            if (!commandContext.isIdle()) {
+                commandContext.ui.notify("Cannot run a Lead-Verifier review while the Lead is running.", "warning");
+                return;
+            }
+            const reviewContext = extractLeadReviewContext(commandContext.sessionManager.getBranch());
+            if (reviewContext.kind === "missing_user_request") {
+                commandContext.ui.notify("No user request found in this session yet.", "warning");
+                return;
+            }
+            if (reviewContext.kind === "missing_lead_response") {
+                commandContext.ui.notify("No Lead response found after the latest user request.", "warning");
+                return;
+            }
+            await runLeadVerifierReviewPass(commandContext, reviewContext);
         },
     });
 
@@ -566,6 +791,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_start", async (_event, extensionContext) => {
         clearActiveDelegation();
+        await resetLeadVerifierReviewState();
         sessionVerifierOverrides = readSessionVerifierOverrides(extensionContext.sessionManager.getBranch());
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
@@ -576,20 +802,59 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("before_agent_start", async (event) => {
         event.systemPromptOptions.sections.coo_lead = LEAD_SYSTEM_SECTION;
+        if (!reviewInFlight) return;
+        const isCooReviewHandoff =
+            awaitingLeadResponseForReviewHandoff &&
+            event.messageType === "user" &&
+            isLeadVerifierHandoffText(event.prompt);
+        if (!isCooReviewHandoff) await resetLeadVerifierReviewState();
     });
 
-    extensionApi.on("agent_settled", async (_event, extensionContext) => {
+    extensionApi.on("agent_settled", async (event, extensionContext) => {
         clearActiveDelegation();
-        setIdleStatus(extensionContext);
+        const shouldRunAutomaticReview = awaitingLeadResponseForReviewHandoff;
+        awaitingLeadResponseForReviewHandoff = false;
+        if (!shouldRunAutomaticReview || event.aborted) {
+            setIdleStatus(extensionContext);
+            return;
+        }
+        if (delegationInFlight || reviewInFlight) {
+            setIdleStatus(extensionContext);
+            return;
+        }
+        const reviewContext = extractLeadReviewContext(extensionContext.sessionManager.getBranch());
+        if (reviewContext.kind !== "found") {
+            resetLeadVerifierReviewState();
+            reportLeadVerifierWarning(
+                extensionContext,
+                reviewContext.kind === "missing_user_request"
+                    ? "Automatic Lead-Verifier review skipped: no user request found in this session."
+                    : "Automatic Lead-Verifier review skipped: no Lead response found after the latest user request.",
+            );
+            setIdleStatus(extensionContext);
+            return;
+        }
+        void runLeadVerifierReviewPass(extensionContext, reviewContext);
     });
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {
         clearActiveDelegation();
+        await resetLeadVerifierReviewState();
         sessionVerifierOverrides = readSessionVerifierOverrides(extensionContext.sessionManager.getBranch());
         setIdleStatus(extensionContext);
     });
 
     extensionApi.on("session_shutdown", async () => {
         clearActiveDelegation();
+        await resetLeadVerifierReviewState();
+    });
+
+    extensionApi.on("input", async (event) => {
+        const isCooReviewHandoff =
+            awaitingLeadResponseForReviewHandoff &&
+            event.source === "extension" &&
+            isLeadVerifierHandoffText(event.text);
+        if (isCooReviewHandoff) return;
+        await resetLeadVerifierReviewState();
     });
 }
