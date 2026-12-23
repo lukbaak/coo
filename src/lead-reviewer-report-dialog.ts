@@ -2,11 +2,12 @@ import {
     truncateToVisualLines,
     type KeybindingsManager,
     type Theme,
+    type ThemeBg,
 } from "@earendil-works/pi-coding-agent";
 import { formatLeadReviewerReportForUser } from "./lead-reviewer.ts";
 
-const LEAD_REVIEWER_REPORT_DIALOG_MAX_LINES = 24;
-const LEAD_REVIEWER_REPORT_DIALOG_CHROME_LINES = 2;
+const LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT = "↑↓/PgUp/PgDn scroll";
+const LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT = "↑↓ scroll";
 
 export interface LeadReviewerReportDialogTui {
     terminal: { rows: number };
@@ -31,15 +32,119 @@ export interface LeadReviewerReportDialogOptions {
 
 function fitLeadReviewerReportDialogLine(text: string, width: number): string {
     if (width <= 0) return "";
-    return truncateToVisualLines(text, 1, width, 0, "start").visualLines[0] ?? "";
+    const visualLine = truncateToVisualLines(text, 1, width, 0, "start").visualLines[0];
+    return visualLine ?? " ".repeat(width);
 }
 
-function formatLeadReviewerReportDialogControls(theme: Theme): string {
-    return [
-        `${theme.fg("accent", "y/Enter")}${theme.fg("muted", " send to Lead")}`,
-        `${theme.fg("accent", "n/Esc")}${theme.fg("muted", " don't send")}`,
-        theme.fg("dim", "↑↓/PgUp/PgDn scroll"),
-    ].join(theme.fg("muted", "  ·  "));
+function backgroundColorLine(theme: Theme, backgroundColor: ThemeBg, text: string, width: number): string {
+    return theme.bg(backgroundColor, fitLeadReviewerReportDialogLine(text, width));
+}
+
+function formatControlHint(theme: Theme, key: string, label: string): string {
+    return `${theme.fg("accent", key)}${theme.fg("text", label)}`;
+}
+
+function formatControlsVariant(
+    theme: Theme,
+    entries: Array<[string, string]>,
+    scrollHint: string | undefined,
+): string {
+    const parts = entries.map(([key, label]) => formatControlHint(theme, key, label));
+    if (scrollHint) parts.push(theme.fg("text", scrollHint));
+    return parts.join(theme.fg("muted", "  ·  "));
+}
+
+function formatLeadReviewerReportControls(theme: Theme, width: number): string {
+    if (width <= 0) return "";
+    const variants = [
+        formatControlsVariant(
+            theme,
+            [
+                ["y/Enter", " send to Lead"],
+                ["n/Esc", " don't send"],
+            ],
+            LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y/Enter", " send"],
+                ["n/Esc", " discard"],
+            ],
+            LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y/Enter", " send"],
+                ["n/Esc", " discard"],
+            ],
+            LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y", " send"],
+                ["n", " discard"],
+            ],
+            LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y/Enter", " send"],
+                ["n/Esc", " discard"],
+            ],
+            undefined,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y", " send"],
+                ["n", " discard"],
+            ],
+            undefined,
+        ),
+        formatControlsVariant(
+            theme,
+            [
+                ["y", " send"],
+                ["n", " no"],
+            ],
+            undefined,
+        ),
+        formatControlsVariant(theme, [["y/n", ""]], undefined),
+    ];
+    for (const variant of variants) {
+        const visualLines = truncateToVisualLines(
+            variant,
+            Number.POSITIVE_INFINITY,
+            width,
+            0,
+            "start",
+        ).visualLines;
+        if (visualLines.length === 1) return visualLines[0] ?? " ".repeat(width);
+    }
+    return fitLeadReviewerReportDialogLine(variants[variants.length - 1] ?? "", width);
+}
+
+function formatLeadReviewerReportHeader(
+    theme: Theme,
+    width: number,
+    firstVisibleLine: number | undefined,
+    lastVisibleLine: number | undefined,
+    totalReportLines: number,
+): string {
+    const headerText =
+        firstVisibleLine !== undefined && lastVisibleLine !== undefined
+            ? `Reviewer report (lines ${firstVisibleLine}-${lastVisibleLine} of ${totalReportLines})`
+            : `Reviewer report (${totalReportLines} lines)`;
+    return backgroundColorLine(theme, "selectedBg", theme.fg("accent", theme.bold(headerText)), width);
+}
+
+function formatLeadReviewerReportSeparator(theme: Theme, width: number): string {
+    if (width <= 0) return "";
+    return theme.bg("userMessageBg", theme.fg("border", "─".repeat(width)));
 }
 
 export function createLeadReviewerReportDialog(
@@ -48,6 +153,8 @@ export function createLeadReviewerReportDialog(
     const formattedReport = formatLeadReviewerReportForUser(options.report);
     let cachedWidth = -1;
     let cachedReportLines: string[] = [];
+    let cachedControlsWidth = -1;
+    let cachedControlsLine = "";
     let scrollOffset = 0;
     let viewportHeight = 1;
     let totalReportLines = 1;
@@ -68,15 +175,26 @@ export function createLeadReviewerReportDialog(
         if (cachedWidth === width) return cachedReportLines;
         const styledReport = formattedReport
             .split("\n")
-            .map((line) => options.theme.fg("text", line))
+            .map((line) => options.theme.fg("userMessageText", line))
             .join("\n");
         const renderedLines =
             width > 0
                 ? [...truncateToVisualLines(styledReport, Number.POSITIVE_INFINITY, width, 0, "start").visualLines]
                 : [];
-        cachedReportLines = renderedLines.length > 0 ? renderedLines : [""];
+        const fullWidthLines = renderedLines.length > 0 ? renderedLines : [width > 0 ? " ".repeat(width) : ""];
+        cachedReportLines = fullWidthLines.map((line) => options.theme.bg("userMessageBg", line));
         cachedWidth = width;
         return cachedReportLines;
+    }
+
+    function controlsLineForWidth(width: number): string {
+        if (cachedControlsWidth === width) return cachedControlsLine;
+        cachedControlsLine = options.theme.bg(
+            "selectedBg",
+            formatLeadReviewerReportControls(options.theme, width),
+        );
+        cachedControlsWidth = width;
+        return cachedControlsLine;
     }
 
     function maximumScrollOffset(): number {
@@ -99,35 +217,49 @@ export function createLeadReviewerReportDialog(
     return {
         render(width: number): string[] {
             if (closed) return [];
-            const reportLines = reportLinesForWidth(width);
+            const terminalHeight = Math.floor(options.tui.terminal.rows);
+            if (terminalHeight <= 0) return [];
+            const renderWidth = Math.floor(width);
+            if (renderWidth <= 0) return Array.from({ length: terminalHeight }, () => "");
+            const reportLines = reportLinesForWidth(renderWidth);
             totalReportLines = reportLines.length;
-            const availableRows = Math.max(1, options.tui.terminal.rows - 2);
-            const maximumDialogLines = Math.min(availableRows, LEAD_REVIEWER_REPORT_DIALOG_MAX_LINES);
-            const controlsLine = fitLeadReviewerReportDialogLine(
-                formatLeadReviewerReportDialogControls(options.theme),
-                width,
-            );
-            if (maximumDialogLines === 1) return [controlsLine];
-            if (maximumDialogLines === 2) {
-                const header = options.theme.fg(
-                    "accent",
-                    options.theme.bold(`Lead-Reviewer report (${totalReportLines} lines)`),
-                );
-                return [fitLeadReviewerReportDialogLine(header, width), controlsLine];
+            const controlsLine = controlsLineForWidth(renderWidth);
+            if (terminalHeight === 1) {
+                viewportHeight = 1;
+                clampScrollOffset();
+                return [controlsLine];
             }
-            viewportHeight = Math.max(1, maximumDialogLines - LEAD_REVIEWER_REPORT_DIALOG_CHROME_LINES);
+            const separatorLineCount = terminalHeight >= 5 ? 2 : terminalHeight === 4 ? 1 : 0;
+            const bodyHeight = Math.max(0, terminalHeight - 2 - separatorLineCount);
+            viewportHeight = Math.max(1, bodyHeight);
             clampScrollOffset();
-            const firstVisibleLine = scrollOffset + 1;
-            const lastVisibleLine = Math.min(totalReportLines, scrollOffset + viewportHeight);
-            const header = options.theme.fg(
-                "accent",
-                options.theme.bold(
-                    `Lead-Reviewer report (lines ${firstVisibleLine}-${lastVisibleLine} of ${totalReportLines})`,
-                ),
-            );
-            const headerLine = fitLeadReviewerReportDialogLine(header, width);
-            const visibleLines = reportLines.slice(scrollOffset, scrollOffset + viewportHeight);
-            return [headerLine, ...visibleLines, controlsLine];
+            const headerLine =
+                bodyHeight > 0
+                    ? formatLeadReviewerReportHeader(
+                          options.theme,
+                          renderWidth,
+                          scrollOffset + 1,
+                          Math.min(totalReportLines, scrollOffset + bodyHeight),
+                          totalReportLines,
+                      )
+                    : formatLeadReviewerReportHeader(options.theme, renderWidth, undefined, undefined, totalReportLines);
+            const lines: string[] = [headerLine];
+            if (separatorLineCount === 2) {
+                lines.push(formatLeadReviewerReportSeparator(options.theme, renderWidth));
+            }
+            if (bodyHeight > 0) {
+                const visibleReportLines = reportLines.slice(scrollOffset, scrollOffset + bodyHeight);
+                lines.push(...visibleReportLines);
+                const emptyBodyLine = options.theme.bg("userMessageBg", " ".repeat(renderWidth));
+                for (let index = visibleReportLines.length; index < bodyHeight; index += 1) {
+                    lines.push(emptyBodyLine);
+                }
+            }
+            if (separatorLineCount >= 1) {
+                lines.push(formatLeadReviewerReportSeparator(options.theme, renderWidth));
+            }
+            lines.push(controlsLine);
+            return lines;
         },
         handleInput(data: string): void {
             if (closed) return;
@@ -170,6 +302,8 @@ export function createLeadReviewerReportDialog(
         invalidate(): void {
             cachedWidth = -1;
             cachedReportLines = [];
+            cachedControlsWidth = -1;
+            cachedControlsLine = "";
         },
         dispose(): void {
             finish(false);

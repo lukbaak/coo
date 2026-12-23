@@ -19,7 +19,7 @@ import {
     extractLeadReviewContext,
     formatLeadReviewerHandoffMessage,
     formatLeadReviewerReportForUser,
-    isLeadReviewerHandoffText,
+    LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE,
     LEAD_REVIEWER_REPORT_ENTRY_TYPE,
     LeadReviewerSessionStore,
 } from "./lead-reviewer.ts";
@@ -208,13 +208,32 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         setStatus(extensionContext, formatIdleLeadStatus(getCurrentReviewerOverrides()));
     }
 
+    function activeReviewerWorkKind(): "delegation" | "review" | null {
+        if (delegationInFlight) return "delegation";
+        if (reviewInFlight) return "review";
+        return null;
+    }
+
     function persistReviewerOverrides(
         patch: SessionReviewerOverrides,
         extensionContext: ExtensionContext,
     ): void {
         sessionReviewerOverrides = mergeSessionReviewerOverrides(sessionReviewerOverrides, patch);
         extensionApi.appendEntry(REVIEWER_OVERRIDE_ENTRY_TYPE, patch);
-        setIdleStatus(extensionContext);
+        if (!activeReviewerWorkKind() && extensionContext.isIdle()) setIdleStatus(extensionContext);
+    }
+
+    function notifyReviewerOverrideChange(
+        extensionContext: ExtensionContext,
+        message: string,
+    ): void {
+        const activeWorkKind = activeReviewerWorkKind();
+        extensionContext.ui.notify(
+            activeWorkKind
+                ? `${message} The active ${activeWorkKind} keeps the settings it started with; the change applies to subsequent Reviewer runs.`
+                : message,
+            "info",
+        );
     }
 
     function setOutcomeStatus(extensionContext: ExtensionContext, outcome: DelegationOutcome): void {
@@ -378,10 +397,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             {
                 overlay: true,
                 overlayOptions: {
-                    width: "90%",
+                    width: "100%",
                     maxHeight: "100%",
-                    margin: 1,
-                    anchor: "center",
+                    margin: 0,
+                    anchor: "top-left",
                 },
             },
         );
@@ -505,7 +524,14 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             }
             extensionApi.appendEntry<string>(LEAD_REVIEWER_REPORT_ENTRY_TYPE, report);
             awaitingLeadResponseForReviewHandoff = true;
-            extensionApi.sendUserMessage(formatLeadReviewerHandoffMessage(report));
+            extensionApi.sendMessage(
+                {
+                    customType: LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE,
+                    content: formatLeadReviewerHandoffMessage(report),
+                    display: false,
+                },
+                { triggerTurn: true },
+            );
         } catch (error) {
             if (!reviewAbortController.signal.aborted) {
                 awaitingLeadResponseForReviewHandoff = false;
@@ -531,6 +557,21 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 resolveReviewCompletion?.();
             }
         }
+    }
+
+    function createDelegationHostWithCurrentOverrides(
+        extensionContext: ExtensionContext,
+        toolContextHandle: ToolContextHandle,
+    ) {
+        return createPiHost(
+            extensionContext,
+            {
+                getActiveTools: () => extensionApi.getActiveTools(),
+                getAllTools: () => extensionApi.getAllTools(),
+                getActiveToolContext: () => toolContextHandle.current,
+            },
+            getCurrentReviewerOverrides(),
+        );
     }
 
     function createDelegationCallbacks(
@@ -642,11 +683,11 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             ? { modelPattern: canonicalModel, thinkingLevel: parsedThinkingLevel }
             : { modelPattern: canonicalModel };
         persistReviewerOverrides(patch, commandContext);
-        commandContext.ui.notify(
+        notifyReviewerOverrideChange(
+            commandContext,
             parsedThinkingLevel
                 ? `Reviewer model set to ${canonicalModel} (thinking: ${parsedThinkingLevel}).`
                 : `Reviewer model set to ${canonicalModel}.`,
-            "info",
         );
     }
 
@@ -671,18 +712,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             return filtered.length > 0 ? filtered : null;
         },
         handler: async (args, commandContext) => {
-            if (delegationInFlight) {
-                commandContext.ui.notify("Cannot change Reviewer settings while a delegation is running.", "warning");
-                return;
-            }
-            if (reviewInFlight) {
-                commandContext.ui.notify("Cannot change Reviewer settings while a review is running.", "warning");
-                return;
-            }
             const trimmedArgs = args.trim();
             if (trimmedArgs && isResetKeyword(trimmedArgs)) {
                 persistReviewerOverrides({ modelPattern: null }, commandContext);
-                commandContext.ui.notify("Reviewer model reset to inherit Lead model.", "info");
+                notifyReviewerOverrideChange(commandContext, "Reviewer model reset to inherit Lead model.");
                 return;
             }
 
@@ -704,7 +737,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 const pick = await selectReviewerModelInUi(commandContext, modelRuntime, currentModel);
                 if (pick.kind === "reset") {
                     persistReviewerOverrides({ modelPattern: null }, commandContext);
-                    commandContext.ui.notify("Reviewer model reset to inherit Lead model.", "info");
+                    notifyReviewerOverrideChange(commandContext, "Reviewer model reset to inherit Lead model.");
                 } else if (pick.kind === "selected") {
                     await applySelectedReviewerModel(commandContext, modelRuntime, pick.model);
                 }
@@ -753,19 +786,14 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             return filtered.length > 0 ? filtered.map((value) => ({ value, label: value })) : null;
         },
         handler: async (args, commandContext) => {
-            if (delegationInFlight) {
-                commandContext.ui.notify("Cannot change Reviewer settings while a delegation is running.", "warning");
-                return;
-            }
-            if (reviewInFlight) {
-                commandContext.ui.notify("Cannot change Reviewer settings while a review is running.", "warning");
-                return;
-            }
             const trimmedArgs = args.trim();
             if (trimmedArgs) {
                 if (isResetKeyword(trimmedArgs)) {
                     persistReviewerOverrides({ thinkingLevel: null }, commandContext);
-                    commandContext.ui.notify("Reviewer thinking level reset to inherit Lead thinking level.", "info");
+                    notifyReviewerOverrideChange(
+                        commandContext,
+                        "Reviewer thinking level reset to inherit Lead thinking level.",
+                    );
                     return;
                 }
                 const parsed = parseThinkingLevel(trimmedArgs);
@@ -777,7 +805,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                     return;
                 }
                 persistReviewerOverrides({ thinkingLevel: parsed }, commandContext);
-                commandContext.ui.notify(`Reviewer thinking level set to ${parsed}.`, "info");
+                notifyReviewerOverrideChange(commandContext, `Reviewer thinking level set to ${parsed}.`);
                 return;
             }
 
@@ -802,11 +830,14 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             if (!matched) return;
             if (matched.value === null) {
                 persistReviewerOverrides({ thinkingLevel: null }, commandContext);
-                commandContext.ui.notify("Reviewer thinking level reset to inherit Lead thinking level.", "info");
+                notifyReviewerOverrideChange(
+                    commandContext,
+                    "Reviewer thinking level reset to inherit Lead thinking level.",
+                );
                 return;
             }
             persistReviewerOverrides({ thinkingLevel: matched.value }, commandContext);
-            commandContext.ui.notify(`Reviewer thinking level set to ${matched.value}.`, "info");
+            notifyReviewerOverrideChange(commandContext, `Reviewer thinking level set to ${matched.value}.`);
         },
     });
 
@@ -837,6 +868,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             }
             if (reviewContext.kind === "missing_lead_response") {
                 commandContext.ui.notify("No Lead response found after the latest user request.", "warning");
+                return;
+            }
+            if (commandContext.hasUI) {
+                void runLeadReviewerReviewPass(commandContext, reviewContext);
                 return;
             }
             await runLeadReviewerReviewPass(commandContext, reviewContext);
@@ -881,12 +916,19 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                         `coo (followup ${existingDelegation.taskSession.followupCount + 1})`,
                         onUpdate,
                     );
+                    const followupAgentHost = await createDelegationHostWithCurrentOverrides(
+                        extensionToolContext,
+                        existingDelegation.toolContextHandle,
+                    );
                     outcome = await followupTaskSession(
                         existingDelegation.taskSession,
                         parameters.task,
                         signal,
                         onStatus,
                         onActivity,
+                        {
+                            reviewerFactory: (callbacks) => followupAgentHost.createReviewer(callbacks),
+                        },
                     );
                 } else {
                     clearActiveDelegation(extensionToolContext);
@@ -895,14 +937,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                     };
                     delegationToolContextHandle = toolContextHandle;
                     const { onStatus, onActivity } = createDelegationCallbacks(extensionToolContext, "coo", onUpdate);
-                    const agentHost = await createPiHost(
+                    const agentHost = await createDelegationHostWithCurrentOverrides(
                         extensionToolContext,
-                        {
-                            getActiveTools: () => extensionApi.getActiveTools(),
-                            getAllTools: () => extensionApi.getAllTools(),
-                            getActiveToolContext: () => toolContextHandle.current,
-                        },
-                        getCurrentReviewerOverrides(),
+                        toolContextHandle,
                     );
                     const { taskSession, outcome: newOutcome } = await startNewTaskSession(
                         agentHost,
@@ -948,8 +985,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         if (!reviewInFlight) return;
         const isCooReviewHandoff =
             awaitingLeadResponseForReviewHandoff &&
-            event.messageType === "user" &&
-            isLeadReviewerHandoffText(event.prompt);
+            event.messageType === "custom" &&
+            event.message.customType === LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE;
         if (!isCooReviewHandoff) await resetLeadReviewerReviewState();
     });
 
@@ -992,12 +1029,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         await resetLeadReviewerReviewState();
     });
 
-    extensionApi.on("input", async (event) => {
-        const isCooReviewHandoff =
-            awaitingLeadResponseForReviewHandoff &&
-            event.source === "extension" &&
-            isLeadReviewerHandoffText(event.text);
-        if (isCooReviewHandoff) return;
+    extensionApi.on("input", async () => {
         await resetLeadReviewerReviewState();
     });
 }

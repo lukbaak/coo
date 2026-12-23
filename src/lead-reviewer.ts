@@ -3,7 +3,7 @@ import type { LeadReviewerAgent, LeadReviewerModelSelection } from "./agent-host
 import { parseThinkingLevel } from "./reviewer-overrides.ts";
 
 export const LEAD_REVIEWER_REPORT_ENTRY_TYPE = "coo_lead_reviewer_report";
-export const LEAD_REVIEWER_HANDOFF_MARKER = "[coo lead-reviewer report]";
+export const LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE = "coo_lead_reviewer_handoff";
 
 export type LeadReviewContextResult =
     | { kind: "found"; userRequest: string; leadResponse: string }
@@ -24,10 +24,6 @@ function contentText(content: unknown): string {
     return textParts.join("\n");
 }
 
-export function isLeadReviewerHandoffText(text: string): boolean {
-    return text.trimStart().toLowerCase().startsWith(LEAD_REVIEWER_HANDOFF_MARKER);
-}
-
 export function extractLeadReviewContext(entries: readonly SessionEntry[]): LeadReviewContextResult {
     let latestUserRequest: string | undefined;
     let latestUserRequestIndex = -1;
@@ -38,7 +34,7 @@ export function extractLeadReviewContext(entries: readonly SessionEntry[]): Lead
         const message = entry.message;
         if (message.role === "user") {
             const text = contentText(message.content).trim();
-            if (!text || isLeadReviewerHandoffText(text)) return;
+            if (!text) return;
             latestUserRequest = text;
             latestUserRequestIndex = index;
             return;
@@ -91,15 +87,13 @@ export function formatLeadReviewerReportForUser(report: string): string {
 
 export function formatLeadReviewerHandoffMessage(report: string): string {
     return [
-        LEAD_REVIEWER_HANDOFF_MARKER,
-        "",
-        "This is a Lead-Reviewer report on your previous Lead response against the user's request and the workspace.",
+        "Your latest response was reviewed by an external independent reviewer. Here is the returned report:",
         "",
         "<reviewer_report>",
         report.trim(),
         "</reviewer_report>",
         "",
-        "Evaluate whether any follow-up action is needed. Address valid issues and explain why any issue or suggestion should not be applied.",
+        "Decide whether any follow-up action is needed. Address valid issues and explain why any issue or suggestion should not be applied.",
     ].join("\n");
 }
 

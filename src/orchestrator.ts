@@ -440,12 +440,17 @@ export async function startNewTaskSession(
     }
 }
 
+export interface FollowupTaskOptions {
+    reviewerFactory?: ReviewerFactory;
+}
+
 export async function followupTaskSession(
     taskSession: ActiveTaskSession,
     followupInstructions: string,
     signal?: AbortSignal,
     onStatus?: (message: string) => void,
     onActivity?: (message: string) => void,
+    options: FollowupTaskOptions = {},
 ): Promise<DelegationOutcome> {
     taskSession.followupCount += 1;
     taskSession.currentTask = followupInstructions;
@@ -454,6 +459,6 @@ export async function followupTaskSession(
         formatFollowupWorkerPrompt(followupInstructions),
         onStatus,
         signal,
-        { onActivity },
+        { onActivity, reviewerFactory: options.reviewerFactory },
     );
 }
