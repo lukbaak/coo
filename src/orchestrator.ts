@@ -52,8 +52,12 @@ export interface InnerLoopOptions {
     onActivity?: (message: string) => void;
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-    if (signal?.aborted) throw new Error("Task aborted.");
+function taskAbortedError(stageDescription: string): Error {
+    return new Error(`Task aborted ${stageDescription}.`);
+}
+
+function throwIfAborted(signal: AbortSignal | undefined, stageDescription: string): void {
+    if (signal?.aborted) throw taskAbortedError(stageDescription);
 }
 
 function errorText(error: unknown): string {
@@ -244,15 +248,14 @@ export async function runInnerWorkerReviewerLoop(
 
     try {
         for (let round = 1; round <= maxRounds; round += 1) {
-            throwIfAborted(signal);
+            throwIfAborted(signal, "before Worker implementation");
 
             emitPhase(`Round ${round}/${maxRounds}: Worker implementing...`);
             let workerResult: WorkerPromptResult;
             try {
                 workerResult = await taskSession.worker.prompt(nextWorkerPrompt, signal);
-                throwIfAborted(signal);
             } catch (error) {
-                if (signal?.aborted) throw error;
+                if (signal?.aborted) throw taskAbortedError("during Worker implementation");
                 return finishDelegation(
                     "worker_error",
                     round,
@@ -262,6 +265,7 @@ export async function runInnerWorkerReviewerLoop(
                     errorText(error),
                 );
             }
+            throwIfAborted(signal, "before Reviewer pass");
             const workerOutput = workerResult.text;
             lastWorkerOutput = workerOutput;
 
@@ -289,6 +293,7 @@ export async function runInnerWorkerReviewerLoop(
             }
 
             const isReplacementReviewer = !currentReviewerHasReviewContext && Boolean(taskSession.hasReviewed);
+            let reviewerAbortStage = "during Reviewer pass";
             try {
                 const activeReviewer = await getReviewer();
                 const reviewerPrompt = formatReviewerPrompt(
@@ -300,7 +305,8 @@ export async function runInnerWorkerReviewerLoop(
                 emitPhase(`Round ${round}/${maxRounds}: Reviewer reviewing...`);
                 const report = await activeReviewer.review(reviewerPrompt, signal);
                 currentReviewerHasReviewContext = true;
-                throwIfAborted(signal);
+                reviewerAbortStage = "after Reviewer pass";
+                throwIfAborted(signal, reviewerAbortStage);
 
                 reviewerSummary = report.summary?.trim() ?? "";
                 const changeRequest = changeRequestFromReport(report, "Reviewer");
@@ -315,7 +321,7 @@ export async function runInnerWorkerReviewerLoop(
                 options.onActivity?.(formatActivityEntry("Reviewer (clean)", reviewerSummary));
                 lastChangeRequest = undefined;
             } catch (error) {
-                if (signal?.aborted) throw error;
+                if (signal?.aborted) throw taskAbortedError(reviewerAbortStage);
                 return finishDelegation(
                     "review_error",
                     round,
@@ -328,6 +334,7 @@ export async function runInnerWorkerReviewerLoop(
 
             if (currentReviewerRequestedChanges) {
                 confirmationPasses += 1;
+                let confirmationAbortStage = "during clean-slate confirmation pass";
                 emitPhase(
                     `Round ${round}/${maxRounds}: Reviewer reported clean. Running clean-slate confirmation pass...`,
                 );
@@ -343,7 +350,8 @@ export async function runInnerWorkerReviewerLoop(
                         signal,
                     );
                     currentReviewerHasReviewContext = true;
-                    throwIfAborted(signal);
+                    confirmationAbortStage = "after clean-slate confirmation pass";
+                    throwIfAborted(signal, confirmationAbortStage);
 
                     reviewerSummary = freshReport.summary?.trim() ?? "";
                     const freshChangeRequest = changeRequestFromReport(freshReport, "Fresh Reviewer");
@@ -360,7 +368,7 @@ export async function runInnerWorkerReviewerLoop(
                     options.onActivity?.(formatActivityEntry("Fresh Reviewer (clean)", reviewerSummary));
                     lastChangeRequest = undefined;
                 } catch (error) {
-                    if (signal?.aborted) throw error;
+                    if (signal?.aborted) throw taskAbortedError(confirmationAbortStage);
                     return finishDelegation(
                         "review_error",
                         round,
@@ -403,7 +411,7 @@ export async function startNewTaskSession(
     onActivity?: (message: string) => void,
 ): Promise<{ taskSession: ActiveTaskSession; outcome: DelegationOutcome }> {
     const currentTask = parameters.task;
-    throwIfAborted(signal);
+    throwIfAborted(signal, "before starting Worker");
 
     onStatus?.("Starting Worker...");
     onActivity?.("Starting Worker...");
