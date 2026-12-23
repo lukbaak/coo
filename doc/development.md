@@ -70,7 +70,9 @@ Slash-command selections persist as tri-state `coo_reviewer_config` custom sessi
 
 The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
 
-The retained session stays warm across repeated reviews in one user cycle because earlier review findings and workspace context remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, and failed reviews so context cannot leak across branches, requests, or failed attempts.
+The retained session stays warm across repeated reviews in one user cycle because earlier review findings and workspace context remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, failed reviews, and rejected, canceled, aborted, or unconfirmed reviews so context cannot leak across branches, requests, failed attempts, or unconfirmed reviews.
+
+Review reports are displayed in a scrollable TUI dialog bounded to the terminal height with send controls until the user decides, with a transient widget fallback for other UI modes, and are appended to the session only after the user confirms sending them to the Lead; this keeps rejected, canceled, and aborted reviews out of the session log, keeps the full report readable alongside the confirmation controls, and makes the confirmed handoff the only persistence point.
 
 Reviewer model or thinking overrides, and inherited Lead model or thinking changes, update the retained session in place instead of restarting it because discarding the transcript would lose review context; if the host cannot apply the new selection, the session is cleared and the review fails so stale settings are never used silently.
 
