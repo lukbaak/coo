@@ -19,8 +19,8 @@ function suggestedNextStepFor(outcome: DelegationOutcome): string | undefined {
 export function toToolDetails(outcome: DelegationOutcome) {
     return {
         status: outcome.status,
-        rounds: outcome.rounds,
-        freshPasses: outcome.freshPasses,
+        workerReviewerRounds: outcome.workerReviewerRounds,
+        confirmationPasses: outcome.confirmationPasses,
         actions: outcome.actions,
         workerOutput: outcome.workerOutput,
         reviewerSummary: outcome.reviewerSummary,
@@ -33,9 +33,12 @@ export function toToolDetails(outcome: DelegationOutcome) {
 export function formatOutcomeForLead(outcome: DelegationOutcome): string {
     const sections = [
         [
+            "",
             "# coo Delegation Result",
             "",
             `Status: ${outcome.status}`,
+            `Worker-Reviewer rounds: ${outcome.workerReviewerRounds}`,
+            `Confirmation passes: ${outcome.confirmationPasses}`,
         ].join("\n"),
         `## Worker Actions\n\n${formatActionJournal(outcome.actions)}`,
     ];

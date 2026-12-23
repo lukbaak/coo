@@ -30,8 +30,8 @@ export interface ActiveTaskSession {
 
 export interface DelegationOutcome {
     status: DelegationStatus;
-    rounds: number;
-    freshPasses: number;
+    workerReviewerRounds: number;
+    confirmationPasses: number;
     actions: WorkerAction[];
     workerOutput: string;
     reviewerSummary: string;
@@ -147,8 +147,8 @@ function changeRequestFromReport(report: ReviewerReport, label: string): string 
 
 function makeDelegationOutcome(
     status: DelegationStatus,
-    rounds: number,
-    freshPasses: number,
+    workerReviewerRounds: number,
+    confirmationPasses: number,
     actions: WorkerAction[],
     workerOutput: string,
     reviewerSummary: string,
@@ -158,8 +158,8 @@ function makeDelegationOutcome(
 ): DelegationOutcome {
     return {
         status,
-        rounds,
-        freshPasses,
+        workerReviewerRounds,
+        confirmationPasses,
         actions: dedupeActions(actions),
         workerOutput,
         reviewerSummary,
@@ -183,16 +183,16 @@ export async function runInnerWorkerReviewerLoop(
     let lastChangeRequest: string | undefined;
     const finishDelegation = (
         status: DelegationStatus,
-        rounds: number,
-        freshPasses: number,
+        workerReviewerRounds: number,
+        confirmationPasses: number,
         workerOutput: string,
         reviewerSummary: string,
         error?: string,
     ): DelegationOutcome =>
         makeDelegationOutcome(
             status,
-            rounds,
-            freshPasses,
+            workerReviewerRounds,
+            confirmationPasses,
             taskSession.journal,
             workerOutput,
             reviewerSummary,
@@ -202,7 +202,7 @@ export async function runInnerWorkerReviewerLoop(
         );
 
     let nextWorkerPrompt = initialWorkerPrompt;
-    let freshPasses = 0;
+    let confirmationPasses = 0;
     let currentReviewerRequestedChanges = false;
     let lastWorkerOutput = "";
     let reviewerSummary = "";
@@ -256,7 +256,7 @@ export async function runInnerWorkerReviewerLoop(
                 return finishDelegation(
                     "worker_error",
                     round,
-                    freshPasses,
+                    confirmationPasses,
                     "",
                     reviewerSummary,
                     errorText(error),
@@ -271,7 +271,7 @@ export async function runInnerWorkerReviewerLoop(
                 return finishDelegation(
                     "worker_error",
                     round,
-                    freshPasses,
+                    confirmationPasses,
                     "",
                     reviewerSummary,
                     workerResult.error,
@@ -282,7 +282,7 @@ export async function runInnerWorkerReviewerLoop(
                 return finishDelegation(
                     "no_changes",
                     round,
-                    freshPasses,
+                    confirmationPasses,
                     workerOutput,
                     reviewerSummary,
                 );
@@ -319,7 +319,7 @@ export async function runInnerWorkerReviewerLoop(
                 return finishDelegation(
                     "review_error",
                     round,
-                    freshPasses,
+                    confirmationPasses,
                     workerOutput,
                     reviewerSummary,
                     errorText(error),
@@ -327,7 +327,7 @@ export async function runInnerWorkerReviewerLoop(
             }
 
             if (currentReviewerRequestedChanges) {
-                freshPasses += 1;
+                confirmationPasses += 1;
                 emitPhase(
                     `Round ${round}/${maxRounds}: Reviewer reported clean. Running clean-slate confirmation pass...`,
                 );
@@ -364,7 +364,7 @@ export async function runInnerWorkerReviewerLoop(
                     return finishDelegation(
                         "review_error",
                         round,
-                        freshPasses,
+                        confirmationPasses,
                         workerOutput,
                         reviewerSummary,
                         errorText(error),
@@ -375,7 +375,7 @@ export async function runInnerWorkerReviewerLoop(
             return finishDelegation(
                 "reviewed_clean",
                 round,
-                freshPasses,
+                confirmationPasses,
                 workerOutput,
                 reviewerSummary,
             );
@@ -384,7 +384,7 @@ export async function runInnerWorkerReviewerLoop(
         return finishDelegation(
             "max_rounds_reached",
             maxRounds,
-            freshPasses,
+            confirmationPasses,
             lastWorkerOutput,
             reviewerSummary,
         );
