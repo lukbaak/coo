@@ -418,8 +418,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             let confirmation: Promise<boolean>;
             try {
                 confirmation = extensionContext.ui.confirm(
-                    "Send review to Lead?",
-                    "Send this Reviewer report to the Lead?",
+                    "Send Reviewer report to Lead?",
+                    "",
                     { signal },
                 );
             } catch (error) {
