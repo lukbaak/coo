@@ -1,24 +1,25 @@
 import { formatActionJournal } from "./action-journal.ts";
 import type { DelegationOutcome } from "./orchestrator.ts";
 
-function suggestedNextStepFor(outcome: DelegationOutcome): string | undefined {
+function statusNoteFor(outcome: DelegationOutcome): string | undefined {
     switch (outcome.status) {
         case "reviewed_clean":
             return undefined;
         case "no_changes":
-            return "The Worker recorded no write, edit, or bash actions, so the Reviewer did not run. Re-inspect the workspace to determine whether the task was already satisfied or the brief needs clarification.";
+            return "The Worker recorded no write, edit, or bash actions, so the Reviewer did not run.";
         case "max_rounds_reached":
-            return "The round limit was reached before the pending change request above could be sent to the Worker. Continue with `coo_delegate` or report the unresolved issue to the user.";
+            return "The round limit was reached before the pending change request was sent to the Worker.";
         case "worker_error":
-            return "Actions recorded before the failure may already have taken effect, and no Worker summary is available. Retry with `coo_delegate` or report the failure.";
+            return "Actions recorded before the failure may already have taken effect, and no Worker summary is available.";
         case "review_error":
-            return "Take over the review yourself after inspecting the workspace, or call `coo_delegate` if Worker changes are needed; the Reviewer runs again only when the Worker records a write, edit, or bash action.";
+            return "The Reviewer pass failed before a verdict, so the result is not fully reviewed.";
     }
 }
 
 export function toToolDetails(outcome: DelegationOutcome) {
     return {
         status: outcome.status,
+        workerMemory: outcome.workerMemory,
         workerReviewerRounds: outcome.workerReviewerRounds,
         confirmationPasses: outcome.confirmationPasses,
         actions: outcome.actions,
@@ -37,6 +38,7 @@ export function formatOutcomeForLead(outcome: DelegationOutcome): string {
             "# coo Delegation Result",
             "",
             `Status: ${outcome.status}`,
+            `Worker memory: ${outcome.workerMemory}`,
             `Worker-Reviewer rounds: ${outcome.workerReviewerRounds}`,
             `Confirmation passes: ${outcome.confirmationPasses}`,
         ].join("\n"),
@@ -64,9 +66,9 @@ export function formatOutcomeForLead(outcome: DelegationOutcome): string {
     if (outcome.changeRequest) {
         sections.push(`## Pending Change Request\n\n${outcome.changeRequest}`);
     }
-    const suggestedNextStep = suggestedNextStepFor(outcome);
-    if (suggestedNextStep) {
-        sections.push(`## Suggested Next Step\n\n${suggestedNextStep}`);
+    const statusNote = statusNoteFor(outcome);
+    if (statusNote) {
+        sections.push(`## Status Note\n\n${statusNote}`);
     }
 
     return sections.join("\n\n");

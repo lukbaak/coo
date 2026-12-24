@@ -2,11 +2,11 @@
 
 ## Context isolation
 
-Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Reviewer reviews workspace state without Worker history or superseded briefs.
+Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Reviewer reviews the state the task affects without Worker history or superseded briefs.
 
 ## Agent boundaries
 
-The Lead and Reviewer are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
+The Lead and both Reviewer roles (the Worker-Reviewer and the Lead-Reviewer) are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
 
 ## Host-neutral orchestration
 
@@ -26,7 +26,7 @@ Result conversion preserves `outcome.isError` even when Pi sets it without `outc
 
 ## Action journal
 
-The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Reviewer reconstructs the actual changes from the workspace.
+The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Reviewer reconstructs the actual changes from the affected state.
 
 Deduplication hashes bash command text to fixed-size SHA-256 keys including the command length so potentially huge commands are not copied into full-length Set keys, accepting negligible collision risk.
 
@@ -46,17 +46,19 @@ A later `submit_verdict` call replaces an earlier batched or premature verdict s
 
 ## Worker and task lifecycle
 
-The warm Worker stays alive across follow-ups and is disposed on task end, branch rewind, and shutdown so its context cannot leak across branches or later turns. Exposing a single `coo_delegate` tool instead of separate start and continue tools avoids start/continue selection errors and matches the per-Lead-turn Worker lifecycle, trading away explicit mid-turn Worker restarts. `session_start` keeps `coo_delegate` active even when the current active-tool set omitted it because the extension is unusable without it. Clearing the active task ignores dispose errors because an unusable session only needs its reference cleared.
+The warm Worker stays alive across follow-ups and is disposed on task end, branch rewind, and shutdown so its context cannot leak across branches or later turns. Every delegation outcome reports whether Worker memory was fresh or retained so the Lead can distinguish a new Worker from the warm Worker reused by a follow-up in the same Lead turn. Exposing a single `coo_delegate` tool instead of separate start and continue tools avoids start/continue selection errors and matches the per-Lead-turn Worker lifecycle, trading away explicit mid-turn Worker restarts. `session_start` keeps `coo_delegate` active even when the current active-tool set omitted it because the extension is unusable without it. Clearing the active task ignores dispose errors because an unusable session only needs its reference cleared.
 
 ## Prompt design
 
-The Lead always re-inspects state after every delegation even on `reviewed_clean` because the Reviewer checks code quality and `<worker_task>` compliance without seeing the user conversation, whereas only the Lead can judge alignment with the user's request. `worker.txt` does not instruct the Worker to run checks so capable models decide what to check on their own. `coo_delegate` follow-up calls pass only the follow-up brief (not the original brief) to a fresh Reviewer so follow-up review stays focused on the current step without re-auditing earlier requirements.
+The Lead judges from the relevant state it can access rather than relying only on delegation status and reports, including on `reviewed_clean`, because a user request may be a question needing no workspace changes and requested work may affect state outside the workspace. Only the Lead can judge alignment with the user's request, whereas the Reviewer checks code quality and task compliance without seeing the user conversation. `worker.txt` does not instruct the Worker to run checks so capable models decide what to check on their own. `coo_delegate` follow-up calls pass only the follow-up brief (not the original brief) to a fresh Reviewer so follow-up review stays focused on the current step without re-auditing earlier requirements.
 
-Briefs stay outcome-focused because prescriptive file lists or implementation steps duplicate workspace context, risk stale directions from light Lead inspection, and turn Reviewer assessment into checklist matching instead of evaluating outcomes and code quality.
+Briefs carry the outcome, scope, and relevant context or constraints from the user conversation because the Worker and Reviewer share the workspace and project instructions but do not see that conversation. `lead.txt` scopes the guardrail to briefs: briefs leave investigation, implementation, and checks to the Worker and stay outcome-focused because prescriptive file or symbol lists, implementation steps, and check commands duplicate context the Worker can discover on its own, risk stale directions, and turn Reviewer assessment into checklist matching instead of evaluating outcomes and code quality.
 
-The Lead asks the user to decide meaningful choices before delegating, while the Worker implements the best fit for the task and codebase when options arise mid-run because neither Worker nor Reviewer can ask the user. The Reviewer carries notable choices and alternatives into its `"clean"` summary because `formatOutcomeForLead` omits `Worker Output` on `reviewed_clean` to keep Lead context compact, and `worker.txt` notes that only the latest response is forwarded because a clean-slate confirmation Reviewer receives only the final round's `<worker_output>`.
+Unresolved meaningful choices belong to the user before delegation, and notable choices and alternatives from a delegation are surfaced afterward. The Worker makes reasonable choices without user input during a run because neither Worker nor Reviewer can ask the user. Because `formatOutcomeForLead` omits `Worker Output` on `reviewed_clean` to keep Lead context compact, `reviewer.txt` states that a clean report goes to the Lead, who does not receive the Worker output, and `worker.txt` states that only the latest response is forwarded because a clean-slate confirmation Reviewer receives only the final round's `<worker_output>`.
 
-Reviewer assessment favors workspace evidence and active falsification over the Worker's summary and changed paths because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects.
+Reviewer assessment relies on the relevant state the task affects, including state outside the workspace when applicable, rather than the Worker's output and action pointers because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects.
+
+Role prompts focus on identity, boundaries, context, and communication contracts rather than task methods, checklists, or next actions because capable models choose how to act from those constraints and prescribed steps can duplicate or conflict with the task. Runtime messages pair each tagged payload with one concise task-purpose sentence because the tag or label alone leaves the expected action implicit, while keeping the sentence non-restrictive so the agent retains freedom in how to act.
 
 ## Reviewer model override
 
@@ -70,13 +72,13 @@ A follow-up `coo_delegate` call creates a fresh Pi host and Reviewer factory fro
 
 ## Lead-Reviewer review
 
-`prompts/lead_reviewer.txt` and its session are separate from the Worker-Reviewer because the Lead-Reviewer reviews an agent response against the user's request and workspace rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two reviewer contexts must not mix; it still shares the Reviewer session setup and model/thinking override resolution.
+`prompts/lead_reviewer.txt` and its session are separate from the Worker-Reviewer because the Lead-Reviewer reviews an agent response and any state the agent changed, including state outside the workspace, against the user's request rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two reviewer contexts must not mix; it still shares the Reviewer session setup and model/thinking override resolution.
 
 The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
 
 The confirmed handoff is a `custom_message` with the `coo_lead_reviewer_handoff` type rather than a text-marked user message because custom messages convert to user-role context for the Lead, let the live guards recognize coo's own handoff structurally without firing or spoofing the `input` event, and keep every real user input resetting review state.
 
-The retained session stays warm across repeated reviews in one user cycle because earlier review findings and workspace context remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, failed reviews, and rejected, canceled, aborted, or unconfirmed reviews so context cannot leak across branches, requests, failed attempts, or unconfirmed reviews.
+The retained session stays warm across repeated reviews in one user cycle because earlier review findings and observed state remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, failed reviews, and rejected, canceled, aborted, or unconfirmed reviews so context cannot leak across branches, requests, failed attempts, or unconfirmed reviews.
 
 Review reports are displayed in a full-screen scrollable TUI overlay that covers the terminal with a header status line, separator borders, a themed report body, and fixed send controls until the user decides, instead of a bounded centered dialog because underlying TUI text around a smaller dialog competes with the report and makes long reports harder to read; other UI modes fall back to a transient widget, and reports are appended to the session only after the user confirms sending them to the Lead, which keeps rejected, canceled, and aborted reviews out of the session log and makes the confirmed handoff the only persistence point.
 

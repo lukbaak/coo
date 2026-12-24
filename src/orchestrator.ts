@@ -16,6 +16,8 @@ const DEFAULT_MAX_ROUNDS = 20;
 
 export type DelegationStatus = "reviewed_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "review_error";
 
+export type WorkerMemoryState = "fresh" | "retained";
+
 export interface ActiveTaskSession {
     currentTask: string;
     journal: WorkerAction[];
@@ -30,6 +32,7 @@ export interface ActiveTaskSession {
 
 export interface DelegationOutcome {
     status: DelegationStatus;
+    workerMemory: WorkerMemoryState;
     workerReviewerRounds: number;
     confirmationPasses: number;
     actions: WorkerAction[];
@@ -49,6 +52,7 @@ export type ReviewerFactory = (options?: SubagentCallbacks) => Promise<ReviewerA
 export interface InnerLoopOptions {
     maxRounds?: number;
     reviewerFactory?: ReviewerFactory;
+    workerMemory?: WorkerMemoryState;
     onActivity?: (message: string) => void;
 }
 
@@ -68,9 +72,19 @@ function formatActivityEntry(label: string, text: string): string {
     return text.includes("\n") ? `${label}:\n${text}` : `${label}: ${text}`;
 }
 
+export function formatInitialWorkerPrompt(task: string): string {
+    return [
+        "Implement the delegated task.",
+        "",
+        "<task>",
+        task,
+        "</task>",
+    ].join("\n");
+}
+
 export function formatFollowupWorkerPrompt(followupInstructions: string): string {
     return [
-        "Follow-up instructions from the Lead:",
+        "Continue the task using the Lead's follow-up brief.",
         "",
         "<lead_followup>",
         followupInstructions,
@@ -84,12 +98,13 @@ function formatReviewerPrompt(
     workerTask: string,
     workerOutput: string,
 ): string {
-    const header =
+    const header = passKind === "followup" ? "# Follow-Up Review" : "# Review Pass";
+    const purpose =
         passKind === "followup"
-            ? "# Follow-Up Review\nThe Worker responded to your previous review."
-            : "# Review Pass";
+            ? "Review the Worker's latest changes against the task."
+            : "Review the Worker's result against <worker_task>.";
 
-    const sections = [header];
+    const sections = [header, purpose];
     if (passKind !== "followup") {
         sections.push(["<worker_task>", workerTask, "</worker_task>"].join("\n"));
     }
@@ -118,19 +133,16 @@ function formatReviewerPrompt(
 
 function changeRequestPrompt(changeRequest: string, isReplacementReviewer: boolean): string {
     const intro = isReplacementReviewer
-        ? "A fresh Reviewer (with no prior review history) requested changes:"
+        ? "A fresh Reviewer with no prior review history requested changes:"
         : "The Reviewer requested changes:";
-    const guidance = isReplacementReviewer
-        ? "Fix valid issues. Keep intentional decisions you already justified unless new evidence warrants changing them; if an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence."
-        : "Fix valid issues. If an item is invalid or conflicts with the task, leave it unchanged and explain why with concrete evidence.";
     return [
         intro,
+        "",
+        "Continue the task, taking the Reviewer's change request into account.",
         "",
         "<reviewer_change_request>",
         changeRequest,
         "</reviewer_change_request>",
-        "",
-        guidance,
     ].join("\n");
 }
 
@@ -151,6 +163,7 @@ function changeRequestFromReport(report: ReviewerReport, label: string): string 
 
 function makeDelegationOutcome(
     status: DelegationStatus,
+    workerMemory: WorkerMemoryState,
     workerReviewerRounds: number,
     confirmationPasses: number,
     actions: WorkerAction[],
@@ -162,6 +175,7 @@ function makeDelegationOutcome(
 ): DelegationOutcome {
     return {
         status,
+        workerMemory,
         workerReviewerRounds,
         confirmationPasses,
         actions: dedupeActions(actions),
@@ -182,6 +196,8 @@ export async function runInnerWorkerReviewerLoop(
 ): Promise<DelegationOutcome> {
     const maxRounds = Math.max(1, options.maxRounds ?? DEFAULT_MAX_ROUNDS);
     const makeReviewer = options.reviewerFactory ?? taskSession.createReviewer;
+    const workerMemory: WorkerMemoryState =
+        options.workerMemory ?? (taskSession.followupCount === 0 ? "fresh" : "retained");
     taskSession.journal.length = 0;
     taskSession.warnings.length = 0;
     let lastChangeRequest: string | undefined;
@@ -195,6 +211,7 @@ export async function runInnerWorkerReviewerLoop(
     ): DelegationOutcome =>
         makeDelegationOutcome(
             status,
+            workerMemory,
             workerReviewerRounds,
             confirmationPasses,
             taskSession.journal,
@@ -436,10 +453,10 @@ export async function startNewTaskSession(
     try {
         const outcome = await runInnerWorkerReviewerLoop(
             taskSession,
-            ["<task>", currentTask, "</task>"].join("\n"),
+            formatInitialWorkerPrompt(currentTask),
             onStatus,
             signal,
-            { onActivity },
+            { onActivity, workerMemory: "fresh" },
         );
         return { taskSession, outcome };
     } catch (error) {
@@ -467,6 +484,6 @@ export async function followupTaskSession(
         formatFollowupWorkerPrompt(followupInstructions),
         onStatus,
         signal,
-        { onActivity, reviewerFactory: options.reviewerFactory },
+        { onActivity, reviewerFactory: options.reviewerFactory, workerMemory: "retained" },
     );
 }

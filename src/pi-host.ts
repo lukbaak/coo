@@ -597,7 +597,7 @@ function fallbackReviewerReport(): ReviewerReport {
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    'You ended the review turn without calling submit_verdict. Call submit_verdict now with your verdict and report. Do not perform additional review or other tool calls.';
+    "You ended the review without a verdict. Call submit_verdict now with the verdict and report.";
 
 interface ReviewerSessionSetup {
     systemPrompt: string;

@@ -23,11 +23,11 @@ Restart Pi or run `/reload` after installing.
 
 Talk to the Lead normally; it delegates state changes through `coo_delegate`. Neither the Worker nor the Reviewer sees the user conversation, and each new Lead turn starts a fresh Worker.
 
-When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, the Lead surfaces notable choices and alternatives so you can request follow-up changes.
+When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, notable choices and alternatives go to you so you can request follow-up changes.
 
 ## Lead-Reviewer review
 
-Run `/coo-review` to start a review: an independent Lead-Reviewer runs one review pass of the latest Lead response against the current user request and workspace and returns a plain text review. The first review and any manual re-review are user-triggered with `/coo-review`; normal user turns never trigger a review. Every review report, whether it reports issues or not, is shown to you without entering the Lead's context, is saved in the session only if you confirm sending it to the Lead, and requires your explicit confirmation before it is sent; no report is sent automatically.
+Run `/coo-review` to start a review: an independent Lead-Reviewer runs one review pass of the latest Lead response against the current user request and relevant accessible state, including state outside the workspace when applicable, and returns a plain text review. The first review and any manual re-review are user-triggered with `/coo-review`; normal user turns never trigger a review. Every review report, whether it reports issues or not, is shown to you without entering the Lead's context, is saved in the session only if you confirm sending it to the Lead, and requires your explicit confirmation before it is sent; no report is sent automatically.
 
 When you confirm sending a report, the Lead receives it as a handoff and responds. When that Lead turn settles, the retained Lead-Reviewer session automatically reviews the latest Lead response and shows you the report for another send decision. Automatic re-review repeats only while you keep confirming handoffs; declining a report ends the cycle, and there is no round limit and no automatic Lead handoff.
 
@@ -45,10 +45,10 @@ Slash-command selections persist across `/resume` and `/tree` and take precedenc
 
 ## How it works
 
-- The Lead owns the user conversation and final judgment and re-inspects the workspace and other state after each delegation.
+- The Lead owns the user conversation and final judgment, judging from the relevant state it can access, including state outside the workspace when applicable, after each delegation.
 - The Worker implements the task and follow-up requests, keeping context across rounds within a Lead turn; follow-up `coo_delegate` calls in the same turn reuse that Worker, replace the active brief, and use the current Reviewer override settings.
 - The Reviewer independently reviews the Worker's result against the active brief and applicable project instructions, requesting fixes or returning a clean verdict. A clean verdict after changes triggers a clean-slate confirmation pass.
-- `/coo-review` and the automatic re-review after a confirmed review handoff run a separate Lead-Reviewer session that reviews the Lead's latest response against the user's request and the workspace and returns a plain text review requiring your confirmation before forwarding; Worker-Reviewer sessions, their verdict protocol, and delegation lifecycle are unchanged.
+- `/coo-review` and the automatic re-review after a confirmed review handoff run a separate Lead-Reviewer session that reviews the Lead's latest response against the user's request and relevant accessible state, including state outside the workspace when applicable, and returns a plain text review requiring your confirmation before forwarding; Worker-Reviewer sessions, their verdict protocol, and delegation lifecycle are unchanged.
 - All three agents load skills and project context. Worker and Reviewer sessions do not load extensions or MCP servers, while active Lead tools are forwarded to them.
 
 ## Boundaries

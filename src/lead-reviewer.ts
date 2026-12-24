@@ -57,7 +57,7 @@ export function formatLeadReviewerInitialPrompt(userRequest: string, leadRespons
     return [
         "# Review",
         "",
-        "Review the latest agent response against the user's request and the current workspace.",
+        "Review the latest agent response against the user's request and the relevant state.",
         "",
         "<user_request>",
         userRequest.trim(),
@@ -73,7 +73,7 @@ export function formatLeadReviewerFollowupPrompt(leadResponse: string): string {
     return [
         "# Follow-Up Review",
         "",
-        "The agent responded again. The original user request and your previous review findings are in the retained conversation; review the latest agent response against the request and the current workspace.",
+        "Review the agent's latest response against the original request and relevant state.",
         "",
         "<agent_response>",
         leadResponse.trim(),
@@ -87,13 +87,13 @@ export function formatLeadReviewerReportForUser(report: string): string {
 
 export function formatLeadReviewerHandoffMessage(report: string): string {
     return [
-        "Your latest response was reviewed by an external independent reviewer. Here is the returned report:",
+        "Your latest response was reviewed by an independent reviewer. This report is advisory:",
         "",
         "<reviewer_report>",
         report.trim(),
         "</reviewer_report>",
         "",
-        "Decide whether any follow-up action is needed. Address valid issues and explain why any issue or suggestion should not be applied.",
+        "Decide whether any follow-up action is needed.",
     ].join("\n");
 }
 

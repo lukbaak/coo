@@ -13,4 +13,5 @@
 - Because models grow more capable over time, prompts should declare only workflow rules and preferences, omitting anything a model can discover or handle well on its own.
 - Because obsolete or noisy context degrades model intelligence, give each role only the rules and context it needs.
 - Keep workflow rules in `prompts/*.txt`, and keep tool schemas to what the tool does and any non-obvious constraints.
+- Keep role prompts focused on identity, boundaries, context, and communication contracts. Keep runtime messages to their payload plus one concise task-purpose sentence. Avoid methods, checklists, and extra next actions.
 - Use enumerations only when each item prevents a distinct mistake, and write plain sentences without coined terms, double negatives, or em dashes.
