@@ -33,7 +33,7 @@ export interface AgentModelIdentity {
     id: string;
 }
 
-export interface LeadReviewerModelSelection {
+export interface ResponseReviewerModelSelection {
     model: AgentModelIdentity | undefined;
     thinkingLevel: string | undefined;
     overrides: {
@@ -42,14 +42,14 @@ export interface LeadReviewerModelSelection {
     };
 }
 
-export interface LeadReviewerAgent {
+export interface ResponseReviewerAgent {
     review(promptText: string, signal?: AbortSignal): Promise<string>;
-    applyModelSelection(selection: LeadReviewerModelSelection): Promise<void>;
+    applyModelSelection(selection: ResponseReviewerModelSelection): Promise<void>;
     dispose(): void;
 }
 
 export interface AgentHost {
     createWorker(options?: SubagentCallbacks): Promise<WorkerAgent>;
     createReviewer(options?: SubagentCallbacks): Promise<ReviewerAgent>;
-    createLeadReviewer(options?: SubagentCallbacks): Promise<LeadReviewerAgent>;
+    createResponseReviewer(options?: SubagentCallbacks): Promise<ResponseReviewerAgent>;
 }

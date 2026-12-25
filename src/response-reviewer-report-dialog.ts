@@ -4,40 +4,40 @@ import {
     type Theme,
     type ThemeBg,
 } from "@earendil-works/pi-coding-agent";
-import { formatLeadReviewerReportForUser } from "./lead-reviewer.ts";
+import { formatResponseReviewerReportForUser } from "./response-reviewer.ts";
 
-const LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT = "↑↓/PgUp/PgDn scroll";
-const LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT = "↑↓ scroll";
+const RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT = "↑↓/PgUp/PgDn scroll";
+const RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT = "↑↓ scroll";
 
-export interface LeadReviewerReportDialogTui {
+export interface ResponseReviewerReportDialogTui {
     terminal: { rows: number };
     requestRender(): void;
 }
 
-export interface LeadReviewerReportDialogComponent {
+export interface ResponseReviewerReportDialogComponent {
     render(width: number): string[];
     handleInput(data: string): void;
     invalidate(): void;
     dispose(): void;
 }
 
-export interface LeadReviewerReportDialogOptions {
+export interface ResponseReviewerReportDialogOptions {
     report: string;
-    tui: LeadReviewerReportDialogTui;
+    tui: ResponseReviewerReportDialogTui;
     theme: Theme;
     keybindings: KeybindingsManager;
     signal: AbortSignal;
     done: (confirmed: boolean) => void;
 }
 
-function fitLeadReviewerReportDialogLine(text: string, width: number): string {
+function fitResponseReviewerReportDialogLine(text: string, width: number): string {
     if (width <= 0) return "";
     const visualLine = truncateToVisualLines(text, 1, width, 0, "start").visualLines[0];
     return visualLine ?? " ".repeat(width);
 }
 
 function backgroundColorLine(theme: Theme, backgroundColor: ThemeBg, text: string, width: number): string {
-    return theme.bg(backgroundColor, fitLeadReviewerReportDialogLine(text, width));
+    return theme.bg(backgroundColor, fitResponseReviewerReportDialogLine(text, width));
 }
 
 function formatControlHint(theme: Theme, key: string, label: string): string {
@@ -54,7 +54,7 @@ function formatControlsVariant(
     return parts.join(theme.fg("muted", "  ·  "));
 }
 
-function formatLeadReviewerReportControls(theme: Theme, width: number): string {
+function formatResponseReviewerReportControls(theme: Theme, width: number): string {
     if (width <= 0) return "";
     const variants = [
         formatControlsVariant(
@@ -63,7 +63,7 @@ function formatLeadReviewerReportControls(theme: Theme, width: number): string {
                 ["y/Enter", " send to Lead"],
                 ["n/Esc", " don't send"],
             ],
-            LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT,
+            RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
         ),
         formatControlsVariant(
             theme,
@@ -71,7 +71,7 @@ function formatLeadReviewerReportControls(theme: Theme, width: number): string {
                 ["y/Enter", " send"],
                 ["n/Esc", " discard"],
             ],
-            LEAD_REVIEWER_REPORT_FULL_SCROLL_HINT,
+            RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
         ),
         formatControlsVariant(
             theme,
@@ -79,7 +79,7 @@ function formatLeadReviewerReportControls(theme: Theme, width: number): string {
                 ["y/Enter", " send"],
                 ["n/Esc", " discard"],
             ],
-            LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+            RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
         ),
         formatControlsVariant(
             theme,
@@ -87,7 +87,7 @@ function formatLeadReviewerReportControls(theme: Theme, width: number): string {
                 ["y", " send"],
                 ["n", " discard"],
             ],
-            LEAD_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+            RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
         ),
         formatControlsVariant(
             theme,
@@ -125,10 +125,10 @@ function formatLeadReviewerReportControls(theme: Theme, width: number): string {
         ).visualLines;
         if (visualLines.length === 1) return visualLines[0] ?? " ".repeat(width);
     }
-    return fitLeadReviewerReportDialogLine(variants[variants.length - 1] ?? "", width);
+    return fitResponseReviewerReportDialogLine(variants[variants.length - 1] ?? "", width);
 }
 
-function formatLeadReviewerReportHeader(
+function formatResponseReviewerReportHeader(
     theme: Theme,
     width: number,
     firstVisibleLine: number | undefined,
@@ -142,15 +142,15 @@ function formatLeadReviewerReportHeader(
     return backgroundColorLine(theme, "selectedBg", theme.fg("accent", theme.bold(headerText)), width);
 }
 
-function formatLeadReviewerReportSeparator(theme: Theme, width: number): string {
+function formatResponseReviewerReportSeparator(theme: Theme, width: number): string {
     if (width <= 0) return "";
     return theme.bg("userMessageBg", theme.fg("border", "─".repeat(width)));
 }
 
-export function createLeadReviewerReportDialog(
-    options: LeadReviewerReportDialogOptions,
-): LeadReviewerReportDialogComponent {
-    const formattedReport = formatLeadReviewerReportForUser(options.report);
+export function createResponseReviewerReportDialog(
+    options: ResponseReviewerReportDialogOptions,
+): ResponseReviewerReportDialogComponent {
+    const formattedReport = formatResponseReviewerReportForUser(options.report);
     let cachedWidth = -1;
     let cachedReportLines: string[] = [];
     let cachedControlsWidth = -1;
@@ -191,7 +191,7 @@ export function createLeadReviewerReportDialog(
         if (cachedControlsWidth === width) return cachedControlsLine;
         cachedControlsLine = options.theme.bg(
             "selectedBg",
-            formatLeadReviewerReportControls(options.theme, width),
+            formatResponseReviewerReportControls(options.theme, width),
         );
         cachedControlsWidth = width;
         return cachedControlsLine;
@@ -235,17 +235,17 @@ export function createLeadReviewerReportDialog(
             clampScrollOffset();
             const headerLine =
                 bodyHeight > 0
-                    ? formatLeadReviewerReportHeader(
+                    ? formatResponseReviewerReportHeader(
                           options.theme,
                           renderWidth,
                           scrollOffset + 1,
                           Math.min(totalReportLines, scrollOffset + bodyHeight),
                           totalReportLines,
                       )
-                    : formatLeadReviewerReportHeader(options.theme, renderWidth, undefined, undefined, totalReportLines);
+                    : formatResponseReviewerReportHeader(options.theme, renderWidth, undefined, undefined, totalReportLines);
             const lines: string[] = [headerLine];
             if (separatorLineCount === 2) {
-                lines.push(formatLeadReviewerReportSeparator(options.theme, renderWidth));
+                lines.push(formatResponseReviewerReportSeparator(options.theme, renderWidth));
             }
             if (bodyHeight > 0) {
                 const visibleReportLines = reportLines.slice(scrollOffset, scrollOffset + bodyHeight);
@@ -256,7 +256,7 @@ export function createLeadReviewerReportDialog(
                 }
             }
             if (separatorLineCount >= 1) {
-                lines.push(formatLeadReviewerReportSeparator(options.theme, renderWidth));
+                lines.push(formatResponseReviewerReportSeparator(options.theme, renderWidth));
             }
             lines.push(controlsLine);
             return lines;

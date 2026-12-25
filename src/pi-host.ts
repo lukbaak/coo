@@ -19,11 +19,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static, type TSchema } from "typebox";
 import type { WorkerAction } from "./action-journal.ts";
-import { LEAD_REVIEWER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
+import { RESPONSE_REVIEWER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from "./prompts.ts";
 import type {
     AgentHost,
-    LeadReviewerAgent,
-    LeadReviewerModelSelection,
+    ResponseReviewerAgent,
+    ResponseReviewerModelSelection,
     SubagentCallbacks,
     ReviewerAgent,
     ReviewerReport,
@@ -90,8 +90,8 @@ const SUBAGENT_DENY_TOOLS = ["coo_delegate", "powershell"];
 const WORKER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
 const REVIEWER_DENY_TOOLS = SUBAGENT_DENY_TOOLS;
 const REVIEWER_REQUIRED_TOOLS = [...BASE_REQUIRED_TOOLS, "submit_verdict"];
-const LEAD_REVIEWER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
-const LEAD_REVIEWER_REQUIRED_TOOLS = BASE_REQUIRED_TOOLS;
+const RESPONSE_REVIEWER_DENY_TOOLS = [...SUBAGENT_DENY_TOOLS, "submit_verdict"];
+const RESPONSE_REVIEWER_REQUIRED_TOOLS = BASE_REQUIRED_TOOLS;
 const FORWARD_EXCLUDED_TOOLS = new Set([
     ...BASE_REQUIRED_TOOLS,
     ...SUBAGENT_DENY_TOOLS,
@@ -222,12 +222,12 @@ export function reviewerToolSetErrorMessage(activeTools: string[]): string | und
     return undefined;
 }
 
-export function leadReviewerToolSetErrorMessage(activeTools: string[]): string | undefined {
+export function responseReviewerToolSetErrorMessage(activeTools: string[]): string | undefined {
     if (
-        LEAD_REVIEWER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
-        LEAD_REVIEWER_DENY_TOOLS.some((name) => activeTools.includes(name))
+        RESPONSE_REVIEWER_REQUIRED_TOOLS.some((name) => !activeTools.includes(name)) ||
+        RESPONSE_REVIEWER_DENY_TOOLS.some((name) => activeTools.includes(name))
     ) {
-        return "Lead-Reviewer session did not activate the expected review tool set.";
+        return "Response Reviewer session did not activate the expected review tool set.";
     }
     return undefined;
 }
@@ -715,9 +715,9 @@ async function createPiReviewer(
     return createPiVerdictReviewer(config, REVIEWER_SYSTEM_PROMPT, callbacks);
 }
 
-function resolveLeadReviewerModelSelection(
+function resolveResponseReviewerModelSelection(
     config: PiHostConfig,
-    selection: LeadReviewerModelSelection,
+    selection: ResponseReviewerModelSelection,
 ): { model: ExtensionContext["model"]; thinkingLevel: ExtensionContext["thinkingLevel"] } {
     const modelReference = selection.model;
     let inheritedModel: ExtensionContext["model"] = undefined;
@@ -749,15 +749,15 @@ function resolveLeadReviewerModelSelection(
     return { model: resolved.model, thinkingLevel: resolved.thinkingLevel };
 }
 
-async function createPiLeadReviewer(
+async function createPiResponseReviewer(
     config: PiHostConfig,
     callbacks: SubagentCallbacks = {},
-): Promise<LeadReviewerAgent> {
+): Promise<ResponseReviewerAgent> {
     let disposed = false;
     const session = await createReviewerSubagentSession(config, {
-        systemPrompt: LEAD_REVIEWER_SYSTEM_PROMPT,
-        excludeTools: LEAD_REVIEWER_DENY_TOOLS,
-        validateToolSet: leadReviewerToolSetErrorMessage,
+        systemPrompt: RESPONSE_REVIEWER_SYSTEM_PROMPT,
+        excludeTools: RESPONSE_REVIEWER_DENY_TOOLS,
+        validateToolSet: responseReviewerToolSetErrorMessage,
         callbacks,
     });
     const sessionTurnState = trackSessionTurnState(session);
@@ -768,18 +768,18 @@ async function createPiLeadReviewer(
             await promptWithAbort(session, promptText, signal);
             if (signal?.aborted) throw new Error("Task aborted.");
             const failure = sessionTurnState.getError();
-            if (failure) throw new Error(`Lead-Reviewer run failed: ${failure}`);
+            if (failure) throw new Error(`Response Reviewer run failed: ${failure}`);
             if (!sessionTurnState.sawAssistantTurn()) {
-                throw new Error("Lead-Reviewer run completed without an assistant turn.");
+                throw new Error("Response Reviewer run completed without an assistant turn.");
             }
             const reviewText = sessionTurnState.lastAssistantText().trim();
             if (!reviewText) {
-                throw new Error("Lead-Reviewer run completed without a review.");
+                throw new Error("Response Reviewer run completed without a review.");
             }
             return reviewText;
         },
         async applyModelSelection(selection) {
-            const resolved = resolveLeadReviewerModelSelection(config, selection);
+            const resolved = resolveResponseReviewerModelSelection(config, selection);
             if (resolved.model && modelsDiffer(resolved.model, session.model)) {
                 await session.setModel(resolved.model);
             }
@@ -895,6 +895,6 @@ export async function createPiHost(
     return {
         createWorker: (callbacks) => createPiWorker(config, callbacks),
         createReviewer: (callbacks) => createPiReviewer(config, callbacks),
-        createLeadReviewer: (callbacks) => createPiLeadReviewer(config, callbacks),
+        createResponseReviewer: (callbacks) => createPiResponseReviewer(config, callbacks),
     };
 }

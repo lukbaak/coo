@@ -9,7 +9,7 @@ const promptSources = [
     ["LEAD_SYSTEM_SECTION", "lead.txt"],
     ["WORKER_SYSTEM_PROMPT", "worker.txt"],
     ["REVIEWER_SYSTEM_PROMPT", "reviewer.txt"],
-    ["LEAD_REVIEWER_SYSTEM_PROMPT", "lead_reviewer.txt"],
+    ["RESPONSE_REVIEWER_SYSTEM_PROMPT", "response_reviewer.txt"],
 ];
 const generatedPromptsPath = join(projectRoot, "src/prompts.generated.ts");
 const generatedPromptsSource = promptSources

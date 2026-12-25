@@ -6,7 +6,7 @@ Obsolete or noisy context significantly degrades model intelligence, so `coo` sp
 
 ## Agent boundaries
 
-The Lead and both Reviewer roles (the Worker-Reviewer and the Lead-Reviewer) are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
+The Lead and both Reviewer roles (the delegation Reviewer and the Response Reviewer) are kept read-only by prompt rules rather than a sandbox because the extension runs inside Pi without OS-level isolation. Scratch checks use `.agents/tmp/coo/` to keep temporary files separate from target files.
 
 ## Host-neutral orchestration
 
@@ -70,13 +70,13 @@ The Reviewer model and thinking commands accept changes while a delegation or re
 
 A follow-up `coo_delegate` call creates a fresh Pi host and Reviewer factory from the current overrides while reusing the warm Worker, because the initial host captured its reviewer settings when the first delegation began; the fresh host receives the current tool context so forwarded Lead tools keep resolving the active Lead call.
 
-## Lead-Reviewer review
+## Response review
 
-`prompts/lead_reviewer.txt` and its session are separate from the Worker-Reviewer because the Lead-Reviewer reviews an agent response and the resulting state, including state outside the workspace, against the user's request rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two reviewer contexts must not mix; it still shares the Reviewer session setup and model/thinking override resolution.
+`prompts/response_reviewer.txt` and its session are separate from the delegation Reviewer because the Response Reviewer reviews an agent response and the resulting state, including state outside the workspace, against the user's request rather than a Worker result against a brief, its review is shown to the user rather than consumed by the Worker, and the two reviewer contexts must not mix; it still shares the Reviewer session setup and model/thinking override resolution.
 
 The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
 
-The confirmed handoff is a `custom_message` with the `coo_lead_reviewer_handoff` type rather than a text-marked user message because custom messages convert to user-role context for the Lead, let the live guards recognize coo's own handoff structurally without firing or spoofing the `input` event, and keep every real user input resetting review state.
+The confirmed handoff is a `custom_message` with the `coo_response_reviewer_handoff` type rather than a text-marked user message because custom messages convert to user-role context for the Lead, let the live guards recognize coo's own handoff structurally without firing or spoofing the `input` event, and keep every real user input resetting review state.
 
 The retained session stays warm across repeated reviews in one user cycle because earlier review findings and observed state remain useful when follow-up prompts carry only the latest response; it resets on new user input, session start, tree navigation, shutdown, failed reviews, and rejected, canceled, aborted, or unconfirmed reviews so context cannot leak across branches, requests, failed attempts, or unconfirmed reviews.
 

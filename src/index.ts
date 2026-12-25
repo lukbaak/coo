@@ -16,14 +16,14 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-    extractLeadReviewContext,
-    formatLeadReviewerHandoffMessage,
-    formatLeadReviewerReportForUser,
-    LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE,
-    LEAD_REVIEWER_REPORT_ENTRY_TYPE,
-    LeadReviewerSessionStore,
-} from "./lead-reviewer.ts";
-import { createLeadReviewerReportDialog } from "./lead-reviewer-report-dialog.ts";
+    extractResponseReviewContext,
+    formatResponseReviewerHandoffMessage,
+    formatResponseReviewerReportForUser,
+    RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE,
+    RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
+    ResponseReviewerSessionStore,
+} from "./response-reviewer.ts";
+import { createResponseReviewerReportDialog } from "./response-reviewer-report-dialog.ts";
 import {
     followupTaskSession,
     startNewTaskSession,
@@ -53,10 +53,10 @@ const LEAD_DENY_TOOLS = new Set(["powershell", "submit_verdict"]);
 const RESULT_PREVIEW_LINES = 10;
 const REVIEWER_MODEL_COMMAND = "coo-reviewer-model";
 const REVIEWER_THINKING_COMMAND = "coo-reviewer-thinking";
-const LEAD_REVIEWER_REVIEW_COMMAND = "coo-review";
-const LEAD_REVIEWER_PROGRESS_WIDGET_KEY = "coo-lead-reviewer-progress";
-const LEAD_REVIEWER_REPORT_WIDGET_KEY = "coo-lead-reviewer-report";
-const LEAD_REVIEWER_PROGRESS_WIDGET_MAX_LINES = 8;
+const RESPONSE_REVIEW_COMMAND = "coo-review";
+const RESPONSE_REVIEWER_PROGRESS_WIDGET_KEY = "coo-response-reviewer-progress";
+const RESPONSE_REVIEWER_REPORT_WIDGET_KEY = "coo-response-reviewer-report";
+const RESPONSE_REVIEWER_PROGRESS_WIDGET_MAX_LINES = 8;
 
 export function resolveReviewerOverrides(
     getFlagValue: (name: string) => boolean | string | undefined,
@@ -180,20 +180,20 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     let activeDelegation: ActiveDelegation | null = null;
     let delegationInFlight = false;
     let reviewInFlight = false;
-    let clearLeadReviewerAfterReview = false;
+    let clearResponseReviewerAfterReview = false;
     let awaitingLeadResponseForReviewHandoff = false;
     let activeReviewAbortController: AbortController | null = null;
     let activeReviewCompletion: Promise<void> | null = null;
     let sessionReviewerOverrides: SessionReviewerOverrides = {};
-    let leadReviewerProgressWidgetContext: ExtensionContext | null = null;
-    let leadReviewerProgressStatusLine = "";
-    let leadReviewerProgressActivityLines: string[] = [];
-    let leadReviewerReportWidgetContext: ExtensionContext | null = null;
-    const leadReviewerSessionStore = new LeadReviewerSessionStore();
+    let responseReviewerProgressWidgetContext: ExtensionContext | null = null;
+    let responseReviewerProgressStatusLine = "";
+    let responseReviewerProgressActivityLines: string[] = [];
+    let responseReviewerReportWidgetContext: ExtensionContext | null = null;
+    const responseReviewerSessionStore = new ResponseReviewerSessionStore();
 
-    extensionApi.registerEntryRenderer<string>(LEAD_REVIEWER_REPORT_ENTRY_TYPE, (entry) => {
+    extensionApi.registerEntryRenderer<string>(RESPONSE_REVIEWER_REPORT_ENTRY_TYPE, (entry) => {
         if (!entry.data || typeof entry.data !== "string") return undefined;
-        return new UserMessageComponent(formatLeadReviewerReportForUser(entry.data), getMarkdownTheme(), 1);
+        return new UserMessageComponent(formatResponseReviewerReportForUser(entry.data), getMarkdownTheme(), 1);
     });
 
     function getCurrentReviewerOverrides(): ReviewerModelOverrides {
@@ -255,9 +255,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         if (extensionContext) setStatus(extensionContext, undefined);
     }
 
-    function clearLeadReviewerSessionNow(): void {
-        clearLeadReviewerAfterReview = false;
-        leadReviewerSessionStore.clearRetainedSession();
+    function clearResponseReviewerSessionNow(): void {
+        clearResponseReviewerAfterReview = false;
+        responseReviewerSessionStore.clearRetainedSession();
     }
 
     function splitActivityLines(message: string): string[] {
@@ -267,118 +267,118 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             .filter((line) => line.trim().length > 0);
     }
 
-    function renderLeadReviewerProgressWidget(extensionContext: ExtensionContext): void {
-        const recentActivityLines = leadReviewerProgressActivityLines.slice(
-            -(LEAD_REVIEWER_PROGRESS_WIDGET_MAX_LINES - 1),
+    function renderResponseReviewerProgressWidget(extensionContext: ExtensionContext): void {
+        const recentActivityLines = responseReviewerProgressActivityLines.slice(
+            -(RESPONSE_REVIEWER_PROGRESS_WIDGET_MAX_LINES - 1),
         );
-        const widgetLines = [leadReviewerProgressStatusLine, ...recentActivityLines].filter(
+        const widgetLines = [responseReviewerProgressStatusLine, ...recentActivityLines].filter(
             (line) => line.length > 0,
         );
-        extensionContext.ui.setWidget(LEAD_REVIEWER_PROGRESS_WIDGET_KEY, widgetLines, {
+        extensionContext.ui.setWidget(RESPONSE_REVIEWER_PROGRESS_WIDGET_KEY, widgetLines, {
             placement: "aboveEditor",
         });
     }
 
-    function startLeadReviewerProgressWidget(extensionContext: ExtensionContext): void {
-        leadReviewerProgressStatusLine = "Lead-Reviewer: reviewing...";
-        leadReviewerProgressActivityLines = [];
+    function startResponseReviewerProgressWidget(extensionContext: ExtensionContext): void {
+        responseReviewerProgressStatusLine = "Response Reviewer: reviewing...";
+        responseReviewerProgressActivityLines = [];
         if (!extensionContext.hasUI) {
-            leadReviewerProgressWidgetContext = null;
+            responseReviewerProgressWidgetContext = null;
             return;
         }
-        leadReviewerProgressWidgetContext = extensionContext;
-        renderLeadReviewerProgressWidget(extensionContext);
+        responseReviewerProgressWidgetContext = extensionContext;
+        renderResponseReviewerProgressWidget(extensionContext);
     }
 
-    function updateLeadReviewerProgressStatus(statusLine: string): void {
-        const extensionContext = leadReviewerProgressWidgetContext;
+    function updateResponseReviewerProgressStatus(statusLine: string): void {
+        const extensionContext = responseReviewerProgressWidgetContext;
         if (!extensionContext) return;
-        leadReviewerProgressStatusLine = statusLine;
-        renderLeadReviewerProgressWidget(extensionContext);
+        responseReviewerProgressStatusLine = statusLine;
+        renderResponseReviewerProgressWidget(extensionContext);
     }
 
-    function appendLeadReviewerProgressActivity(message: string): void {
-        const extensionContext = leadReviewerProgressWidgetContext;
+    function appendResponseReviewerProgressActivity(message: string): void {
+        const extensionContext = responseReviewerProgressWidgetContext;
         if (!extensionContext) return;
         const newActivityLines = splitActivityLines(message);
         if (newActivityLines.length === 0) return;
-        const maximumActivityLines = LEAD_REVIEWER_PROGRESS_WIDGET_MAX_LINES - 1;
-        leadReviewerProgressActivityLines = [
-            ...leadReviewerProgressActivityLines,
+        const maximumActivityLines = RESPONSE_REVIEWER_PROGRESS_WIDGET_MAX_LINES - 1;
+        responseReviewerProgressActivityLines = [
+            ...responseReviewerProgressActivityLines,
             ...newActivityLines,
         ].slice(-maximumActivityLines);
-        renderLeadReviewerProgressWidget(extensionContext);
+        renderResponseReviewerProgressWidget(extensionContext);
     }
 
-    function clearLeadReviewerProgressWidget(): void {
-        const extensionContext = leadReviewerProgressWidgetContext;
-        leadReviewerProgressWidgetContext = null;
-        leadReviewerProgressStatusLine = "";
-        leadReviewerProgressActivityLines = [];
+    function clearResponseReviewerProgressWidget(): void {
+        const extensionContext = responseReviewerProgressWidgetContext;
+        responseReviewerProgressWidgetContext = null;
+        responseReviewerProgressStatusLine = "";
+        responseReviewerProgressActivityLines = [];
         if (!extensionContext) return;
         try {
-            extensionContext.ui.setWidget(LEAD_REVIEWER_PROGRESS_WIDGET_KEY, undefined);
+            extensionContext.ui.setWidget(RESPONSE_REVIEWER_PROGRESS_WIDGET_KEY, undefined);
         } catch {
         }
     }
 
-    function showLeadReviewerReportWidget(extensionContext: ExtensionContext, report: string): void {
+    function showResponseReviewerReportWidget(extensionContext: ExtensionContext, report: string): void {
         if (!extensionContext.hasUI) return;
-        leadReviewerReportWidgetContext = extensionContext;
+        responseReviewerReportWidgetContext = extensionContext;
         extensionContext.ui.setWidget(
-            LEAD_REVIEWER_REPORT_WIDGET_KEY,
-            formatLeadReviewerReportForUser(report).split("\n"),
+            RESPONSE_REVIEWER_REPORT_WIDGET_KEY,
+            formatResponseReviewerReportForUser(report).split("\n"),
             { placement: "aboveEditor" },
         );
     }
 
-    function clearLeadReviewerReportWidget(): void {
-        const extensionContext = leadReviewerReportWidgetContext;
-        leadReviewerReportWidgetContext = null;
+    function clearResponseReviewerReportWidget(): void {
+        const extensionContext = responseReviewerReportWidgetContext;
+        responseReviewerReportWidgetContext = null;
         if (!extensionContext) return;
         try {
-            extensionContext.ui.setWidget(LEAD_REVIEWER_REPORT_WIDGET_KEY, undefined);
+            extensionContext.ui.setWidget(RESPONSE_REVIEWER_REPORT_WIDGET_KEY, undefined);
         } catch {
         }
     }
 
-    function clearLeadReviewerWidgets(): void {
-        clearLeadReviewerProgressWidget();
-        clearLeadReviewerReportWidget();
+    function clearResponseReviewerWidgets(): void {
+        clearResponseReviewerProgressWidget();
+        clearResponseReviewerReportWidget();
     }
 
-    function resetLeadReviewerReviewState(): Promise<void> | undefined {
+    function resetResponseReviewState(): Promise<void> | undefined {
         awaitingLeadResponseForReviewHandoff = false;
-        clearLeadReviewerWidgets();
+        clearResponseReviewerWidgets();
         if (!reviewInFlight) {
-            clearLeadReviewerSessionNow();
+            clearResponseReviewerSessionNow();
             return undefined;
         }
-        clearLeadReviewerAfterReview = true;
+        clearResponseReviewerAfterReview = true;
         activeReviewAbortController?.abort();
         return activeReviewCompletion ?? undefined;
     }
 
-    function reportLeadReviewerError(extensionContext: ExtensionContext, error: unknown): void {
+    function reportResponseReviewError(extensionContext: ExtensionContext, error: unknown): void {
         const detail = errorText(error);
-        if (extensionContext.hasUI) extensionContext.ui.notify(`Lead-Reviewer review failed: ${detail}`, "error");
-        else console.error(`[coo] Lead-Reviewer review failed: ${detail}`);
+        if (extensionContext.hasUI) extensionContext.ui.notify(`Response review failed: ${detail}`, "error");
+        else console.error(`[coo] Response review failed: ${detail}`);
     }
 
-    function reportLeadReviewerWarning(extensionContext: ExtensionContext, message: string): void {
+    function reportResponseReviewWarning(extensionContext: ExtensionContext, message: string): void {
         if (extensionContext.hasUI) extensionContext.ui.notify(message, "warning");
         else writeHeadlessActivity(message);
     }
 
-    function displayLeadReviewerReview(extensionContext: ExtensionContext, report: string): void {
+    function displayResponseReview(extensionContext: ExtensionContext, report: string): void {
         if (extensionContext.hasUI) {
-            showLeadReviewerReportWidget(extensionContext, report);
+            showResponseReviewerReportWidget(extensionContext, report);
             return;
         }
-        writeHeadlessActivity(formatLeadReviewerReportForUser(report));
+        writeHeadlessActivity(formatResponseReviewerReportForUser(report));
     }
 
-    async function confirmLeadReviewerReportInTui(
+    async function confirmResponseReviewerReportInTui(
         extensionContext: ExtensionContext,
         report: string,
         signal: AbortSignal,
@@ -386,7 +386,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         if (signal.aborted) return false;
         const confirmation = extensionContext.ui.custom<boolean>(
             (tui, theme, keybindings, done) =>
-                createLeadReviewerReportDialog({
+                createResponseReviewerReportDialog({
                     report,
                     tui,
                     theme,
@@ -407,7 +407,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         return (await confirmation) === true;
     }
 
-    function confirmLeadReviewerReport(
+    function confirmResponseReviewerReport(
         extensionContext: ExtensionContext,
         signal: AbortSignal,
     ): Promise<boolean> {
@@ -440,7 +440,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         });
     }
 
-    async function runLeadReviewerReviewPass(
+    async function runResponseReviewPass(
         extensionContext: ExtensionContext,
         reviewContext: { userRequest: string; leadResponse: string },
     ): Promise<void> {
@@ -454,8 +454,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         reviewInFlight = true;
         awaitingLeadResponseForReviewHandoff = false;
         try {
-            setStatus(extensionContext, "coo: Lead-Reviewer reviewing...");
-            startLeadReviewerProgressWidget(extensionContext);
+            setStatus(extensionContext, "coo: Response Reviewer reviewing...");
+            startResponseReviewerProgressWidget(extensionContext);
             const activeOverrides = getCurrentReviewerOverrides();
             const modelSelection = {
                 model: extensionContext.model
@@ -466,68 +466,68 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             };
             let report: string;
             try {
-                report = await leadReviewerSessionStore.runReview({
+                report = await responseReviewerSessionStore.runReview({
                     modelSelection,
                     userRequest: reviewContext.userRequest,
                     leadResponse: reviewContext.leadResponse,
                     createAgent: async () => {
                         const agentHost = await createPiHost(extensionContext, undefined, activeOverrides);
-                        return agentHost.createLeadReviewer({
+                        return agentHost.createResponseReviewer({
                             onToolStart: (toolName) => {
-                                setStatus(extensionContext, `coo: Lead-Reviewer: ${toolName}`);
-                                updateLeadReviewerProgressStatus(`Lead-Reviewer: ${toolName}`);
+                                setStatus(extensionContext, `coo: Response Reviewer: ${toolName}`);
+                                updateResponseReviewerProgressStatus(`Response Reviewer: ${toolName}`);
                             },
                             onActivity: (message) => {
                                 if (extensionContext.mode === "print") writeHeadlessActivity(message);
-                                appendLeadReviewerProgressActivity(message);
+                                appendResponseReviewerProgressActivity(message);
                             },
                         });
                     },
                     signal: reviewAbortController.signal,
                 });
             } catch (error) {
-                clearLeadReviewerProgressWidget();
+                clearResponseReviewerProgressWidget();
                 if (!reviewAbortController.signal.aborted) {
                     awaitingLeadResponseForReviewHandoff = false;
-                    clearLeadReviewerAfterReview = true;
-                    reportLeadReviewerError(extensionContext, error);
+                    clearResponseReviewerAfterReview = true;
+                    reportResponseReviewError(extensionContext, error);
                 }
                 return;
             }
-            clearLeadReviewerProgressWidget();
+            clearResponseReviewerProgressWidget();
             if (reviewAbortController.signal.aborted) return;
             if (!extensionContext.hasUI) {
-                displayLeadReviewerReview(extensionContext, report);
+                displayResponseReview(extensionContext, report);
                 writeHeadlessActivity(
                     "No UI is available to confirm sending the Reviewer report to the Lead.",
                 );
                 awaitingLeadResponseForReviewHandoff = false;
-                clearLeadReviewerAfterReview = true;
+                clearResponseReviewerAfterReview = true;
                 return;
             }
             let confirmed: boolean;
             if (extensionContext.mode === "tui" && typeof extensionContext.ui.custom === "function") {
-                confirmed = await confirmLeadReviewerReportInTui(
+                confirmed = await confirmResponseReviewerReportInTui(
                     extensionContext,
                     report,
                     reviewAbortController.signal,
                 );
             } else {
-                displayLeadReviewerReview(extensionContext, report);
-                confirmed = await confirmLeadReviewerReport(extensionContext, reviewAbortController.signal);
+                displayResponseReview(extensionContext, report);
+                confirmed = await confirmResponseReviewerReport(extensionContext, reviewAbortController.signal);
             }
-            clearLeadReviewerReportWidget();
+            clearResponseReviewerReportWidget();
             if (!confirmed || reviewAbortController.signal.aborted) {
                 awaitingLeadResponseForReviewHandoff = false;
-                clearLeadReviewerAfterReview = true;
+                clearResponseReviewerAfterReview = true;
                 return;
             }
-            extensionApi.appendEntry<string>(LEAD_REVIEWER_REPORT_ENTRY_TYPE, report);
+            extensionApi.appendEntry<string>(RESPONSE_REVIEWER_REPORT_ENTRY_TYPE, report);
             awaitingLeadResponseForReviewHandoff = true;
             extensionApi.sendMessage(
                 {
-                    customType: LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE,
-                    content: formatLeadReviewerHandoffMessage(report),
+                    customType: RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE,
+                    content: formatResponseReviewerHandoffMessage(report),
                     display: false,
                 },
                 { triggerTurn: true },
@@ -535,18 +535,18 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         } catch (error) {
             if (!reviewAbortController.signal.aborted) {
                 awaitingLeadResponseForReviewHandoff = false;
-                clearLeadReviewerAfterReview = true;
-                reportLeadReviewerError(extensionContext, error);
+                clearResponseReviewerAfterReview = true;
+                reportResponseReviewError(extensionContext, error);
             }
         } finally {
-            clearLeadReviewerWidgets();
+            clearResponseReviewerWidgets();
             try {
                 if (activeReviewAbortController === reviewAbortController) {
                     activeReviewAbortController = null;
                 }
-                if (clearLeadReviewerAfterReview || reviewAbortController.signal.aborted) {
-                    clearLeadReviewerAfterReview = false;
-                    leadReviewerSessionStore.clearRetainedSession();
+                if (clearResponseReviewerAfterReview || reviewAbortController.signal.aborted) {
+                    clearResponseReviewerAfterReview = false;
+                    responseReviewerSessionStore.clearRetainedSession();
                 }
                 setIdleStatus(extensionContext);
             } finally {
@@ -841,8 +841,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         },
     });
 
-    extensionApi.registerCommand(LEAD_REVIEWER_REVIEW_COMMAND, {
-        description: "Run one Lead-Reviewer review of the latest Lead response",
+    extensionApi.registerCommand(RESPONSE_REVIEW_COMMAND, {
+        description: "Run an independent review of the latest Lead response",
         handler: async (args, commandContext) => {
             const trimmedArgs = args.trim();
             if (trimmedArgs) {
@@ -850,18 +850,18 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 return;
             }
             if (delegationInFlight) {
-                commandContext.ui.notify("Cannot run a Lead-Reviewer review while a delegation is running.", "warning");
+                commandContext.ui.notify("Cannot run a response review while a delegation is running.", "warning");
                 return;
             }
             if (reviewInFlight) {
-                commandContext.ui.notify("A Lead-Reviewer review is already running.", "warning");
+                commandContext.ui.notify("A response review is already running.", "warning");
                 return;
             }
             if (!commandContext.isIdle()) {
-                commandContext.ui.notify("Cannot run a Lead-Reviewer review while the Lead is running.", "warning");
+                commandContext.ui.notify("Cannot run a response review while the Lead is running.", "warning");
                 return;
             }
-            const reviewContext = extractLeadReviewContext(commandContext.sessionManager.getBranch());
+            const reviewContext = extractResponseReviewContext(commandContext.sessionManager.getBranch());
             if (reviewContext.kind === "missing_user_request") {
                 commandContext.ui.notify("No user request found in this session yet.", "warning");
                 return;
@@ -871,10 +871,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 return;
             }
             if (commandContext.hasUI) {
-                void runLeadReviewerReviewPass(commandContext, reviewContext);
+                void runResponseReviewPass(commandContext, reviewContext);
                 return;
             }
-            await runLeadReviewerReviewPass(commandContext, reviewContext);
+            await runResponseReviewPass(commandContext, reviewContext);
         },
     });
 
@@ -970,7 +970,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_start", async (_event, extensionContext) => {
         clearActiveDelegation();
-        await resetLeadReviewerReviewState();
+        await resetResponseReviewState();
         sessionReviewerOverrides = readSessionReviewerOverrides(extensionContext.sessionManager.getBranch());
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
         const availableTools = new Set(extensionApi.getAllTools().map((tool) => tool.name));
@@ -985,8 +985,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         const isCooReviewHandoff =
             awaitingLeadResponseForReviewHandoff &&
             event.messageType === "custom" &&
-            event.message.customType === LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE;
-        if (!isCooReviewHandoff) await resetLeadReviewerReviewState();
+            event.message.customType === RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE;
+        if (!isCooReviewHandoff) await resetResponseReviewState();
     });
 
     extensionApi.on("agent_settled", async (event, extensionContext) => {
@@ -1001,34 +1001,34 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             setIdleStatus(extensionContext);
             return;
         }
-        const reviewContext = extractLeadReviewContext(extensionContext.sessionManager.getBranch());
+        const reviewContext = extractResponseReviewContext(extensionContext.sessionManager.getBranch());
         if (reviewContext.kind !== "found") {
-            resetLeadReviewerReviewState();
-            reportLeadReviewerWarning(
+            resetResponseReviewState();
+            reportResponseReviewWarning(
                 extensionContext,
                 reviewContext.kind === "missing_user_request"
-                    ? "Automatic Lead-Reviewer review skipped: no user request found in this session."
-                    : "Automatic Lead-Reviewer review skipped: no Lead response found after the latest user request.",
+                    ? "Automatic response review skipped: no user request found in this session."
+                    : "Automatic response review skipped: no Lead response found after the latest user request.",
             );
             setIdleStatus(extensionContext);
             return;
         }
-        void runLeadReviewerReviewPass(extensionContext, reviewContext);
+        void runResponseReviewPass(extensionContext, reviewContext);
     });
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {
         clearActiveDelegation();
-        await resetLeadReviewerReviewState();
+        await resetResponseReviewState();
         sessionReviewerOverrides = readSessionReviewerOverrides(extensionContext.sessionManager.getBranch());
         setIdleStatus(extensionContext);
     });
 
     extensionApi.on("session_shutdown", async () => {
         clearActiveDelegation();
-        await resetLeadReviewerReviewState();
+        await resetResponseReviewState();
     });
 
     extensionApi.on("input", async () => {
-        await resetLeadReviewerReviewState();
+        await resetResponseReviewState();
     });
 }

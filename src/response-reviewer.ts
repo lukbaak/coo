@@ -1,11 +1,11 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { LeadReviewerAgent, LeadReviewerModelSelection } from "./agent-host.ts";
+import type { ResponseReviewerAgent, ResponseReviewerModelSelection } from "./agent-host.ts";
 import { parseThinkingLevel } from "./reviewer-overrides.ts";
 
-export const LEAD_REVIEWER_REPORT_ENTRY_TYPE = "coo_lead_reviewer_report";
-export const LEAD_REVIEWER_HANDOFF_MESSAGE_TYPE = "coo_lead_reviewer_handoff";
+export const RESPONSE_REVIEWER_REPORT_ENTRY_TYPE = "coo_response_reviewer_report";
+export const RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE = "coo_response_reviewer_handoff";
 
-export type LeadReviewContextResult =
+export type ResponseReviewContextResult =
     | { kind: "found"; userRequest: string; leadResponse: string }
     | { kind: "missing_user_request" }
     | { kind: "missing_lead_response" };
@@ -24,7 +24,7 @@ function contentText(content: unknown): string {
     return textParts.join("\n");
 }
 
-export function extractLeadReviewContext(entries: readonly SessionEntry[]): LeadReviewContextResult {
+export function extractResponseReviewContext(entries: readonly SessionEntry[]): ResponseReviewContextResult {
     let latestUserRequest: string | undefined;
     let latestUserRequestIndex = -1;
     let latestLeadResponse: string | undefined;
@@ -53,7 +53,7 @@ export function extractLeadReviewContext(entries: readonly SessionEntry[]): Lead
     return { kind: "found", userRequest: latestUserRequest, leadResponse: latestLeadResponse };
 }
 
-export function formatLeadReviewerInitialPrompt(userRequest: string, leadResponse: string): string {
+export function formatResponseReviewerInitialPrompt(userRequest: string, leadResponse: string): string {
     return [
         "# Review",
         "",
@@ -69,7 +69,7 @@ export function formatLeadReviewerInitialPrompt(userRequest: string, leadRespons
     ].join("\n");
 }
 
-export function formatLeadReviewerFollowupPrompt(leadResponse: string): string {
+export function formatResponseReviewerFollowupPrompt(leadResponse: string): string {
     return [
         "# Follow-Up Review",
         "",
@@ -81,11 +81,11 @@ export function formatLeadReviewerFollowupPrompt(leadResponse: string): string {
     ].join("\n");
 }
 
-export function formatLeadReviewerReportForUser(report: string): string {
+export function formatResponseReviewerReportForUser(report: string): string {
     return ["## Reviewer Report", "", report.trim()].join("\n");
 }
 
-export function formatLeadReviewerHandoffMessage(report: string): string {
+export function formatResponseReviewerHandoffMessage(report: string): string {
     return [
         "An independent reviewer produced this advisory report on your latest response:",
         "",
@@ -103,9 +103,9 @@ function thinkingSuffixFromModelPattern(modelPattern: string): string | undefine
     return parseThinkingLevel(modelPattern.slice(colonIndex + 1));
 }
 
-export type LeadReviewerSelectionKeyInput = LeadReviewerModelSelection;
+export type ResponseReviewerSelectionKeyInput = ResponseReviewerModelSelection;
 
-export function leadReviewerSelectionKey(input: LeadReviewerSelectionKeyInput): string {
+export function responseReviewerSelectionKey(input: ResponseReviewerSelectionKeyInput): string {
     const modelPattern = input.overrides.modelPattern?.trim() || undefined;
     const thinkingOverride = input.overrides.thinkingLevel?.trim() || undefined;
     const inheritedModel = input.model ? `${input.model.provider}/${input.model.id}` : undefined;
@@ -116,22 +116,22 @@ export function leadReviewerSelectionKey(input: LeadReviewerSelectionKeyInput): 
     });
 }
 
-export interface LeadReviewerReviewRequest {
-    modelSelection: LeadReviewerModelSelection;
+export interface ResponseReviewerReviewRequest {
+    modelSelection: ResponseReviewerModelSelection;
     userRequest: string;
     leadResponse: string;
-    createAgent: () => Promise<LeadReviewerAgent>;
+    createAgent: () => Promise<ResponseReviewerAgent>;
     signal?: AbortSignal;
 }
 
-interface RetainedLeadReviewerSession {
-    agent: LeadReviewerAgent;
+interface RetainedResponseReviewerSession {
+    agent: ResponseReviewerAgent;
     selectionKey: string;
     hasReviewContext: boolean;
 }
 
-export class LeadReviewerSessionStore {
-    private retainedSession: RetainedLeadReviewerSession | null = null;
+export class ResponseReviewerSessionStore {
+    private retainedSession: RetainedResponseReviewerSession | null = null;
 
     hasRetainedSession(): boolean {
         return this.retainedSession !== null;
@@ -148,12 +148,12 @@ export class LeadReviewerSessionStore {
         return true;
     }
 
-    async runReview(request: LeadReviewerReviewRequest): Promise<string> {
+    async runReview(request: ResponseReviewerReviewRequest): Promise<string> {
         if (request.signal?.aborted) {
             this.clearRetainedSession();
             throw new Error("Task aborted.");
         }
-        const selectionKey = leadReviewerSelectionKey(request.modelSelection);
+        const selectionKey = responseReviewerSelectionKey(request.modelSelection);
         let retainedSession = this.retainedSession;
         if (retainedSession && retainedSession.selectionKey !== selectionKey) {
             try {
@@ -185,8 +185,8 @@ export class LeadReviewerSessionStore {
             this.retainedSession = retainedSession;
         }
         const promptText = retainedSession.hasReviewContext
-            ? formatLeadReviewerFollowupPrompt(request.leadResponse)
-            : formatLeadReviewerInitialPrompt(request.userRequest, request.leadResponse);
+            ? formatResponseReviewerFollowupPrompt(request.leadResponse)
+            : formatResponseReviewerInitialPrompt(request.userRequest, request.leadResponse);
         try {
             const review = await retainedSession.agent.review(promptText, request.signal);
             if (request.signal?.aborted) throw new Error("Task aborted.");
