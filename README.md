@@ -1,19 +1,50 @@
 # coo
 
-A sequential three-agent workflow extension for [pi](https://pi.dev): a Lead that does not change application, repository, or system state, an implementation Worker, and an independent Reviewer.
+A sequential multi-agent extension for [Pi](https://pi.dev) focused on context isolation and independent review.
 
-## Install
+`coo` separates user alignment, implementation, and review into isolated contexts arranged as nested `Lead - Worker - Reviewer` units. Each review runs in a fresh context to catch issues the working context may overlook, while final judgment stays with the layer that holds the full intent.
 
-Requires Pi >= 1.9.0 and Node >= 22.19.
+[Why coo](#why-coo) · [Architecture](#architecture) · [Quick start](#quick-start) · [Usage](#usage) · [Reviewer model and thinking](#reviewer-model-and-thinking) · [Boundaries and limits](#boundaries-and-limits)
+
+## Why coo
+
+`coo` is based on two working assumptions about how context affects LLM judgment:
+
+- **Accumulated context creates blind spots:** As prior conversation and working history accumulate in a session, a model tends to anchor on its earlier framing. Giving a separate Reviewer a fresh context lets it inspect the resulting state without inheriting that history.
+- **Isolated context is also incomplete:** A Reviewer does not see the full chain of reasoning behind earlier decisions, so it can miss nuance or misread intent. In `coo`, a Reviewer's feedback is input rather than the final word: the layer with the fuller context decides how to act on it and whether further changes are warranted.
+
+This leads to different trade-offs from other common patterns:
+
+- **Single-agent sessions** keep everything in one window, which is simple and fast for short tasks, while prior conversation and intermediate work accumulate together over longer sessions. `coo` trades extra latency and tokens for stricter context isolation.
+- **Swarms and parallel agent teams** optimize for throughput across concurrent agents. `coo` stays strictly sequential and prioritizes review quality and coherence over parallelism.
+- **Planner and executor pipelines** separate planning from execution with an upfront step-by-step plan. `coo` uses a looser split: the Lead states outcomes and constraints rather than implementation steps, and the Reviewer checks the actual resulting state rather than a plan checklist.
+
+## Architecture
+
+The three-role pattern (`Lead - Worker - Reviewer`) repeats across layers. One level up, `User - Lead - Response Reviewer` follows the same structure: you direct the Lead, the Lead executes behind the scenes (hiding its Worker and delegation Reviewer as a black box), and the Response Reviewer (`/coo-review`) independently reviews the result.
+
+Each Reviewer operates on the context appropriate to its layer: the delegation Reviewer evaluates the Worker's actual changes against the Lead's brief, while the Response Reviewer evaluates the Lead's response and resulting state against your request (with on-demand access to the active-branch conversation transcript).
+
+![coo architecture](doc/architecture.png)
+
+**Shortcut paths (dashed arrows):** Review adds latency and token cost, so each layer includes a direct return path when review is unnecessary. At the delegation layer, review is skipped automatically (`no_changes`) when the Worker records no state-changing actions, and read-only requests are answered directly by the Lead without delegating. At the session layer, normal turns return straight to you, and you invoke `/coo-review` only when a response warrants review.
+
+**Clean-slate confirmation:** A Reviewer can also anchor on its own earlier review rounds. When a delegation Reviewer requests changes and later reports clean, `coo` runs a confirmation pass with a fresh Reviewer session before accepting the result.
+
+Look at the dotted triangle at the top and the pattern gets suspiciously familiar: your manager hands you a brief, you become the Worker, and a human peer plays the Reviewer on your pull request. It is Leads, Workers, and Reviewers all the way up.
+
+## Quick start
+
+Requires [Pi](https://pi.dev) >= 1.9.0 and Node.js >= 22.19.
 
 ```sh
-# from GitHub
+# Install from GitHub
 pi install git:github.com/lukbaak/coo
 
-# from a local checkout
+# Or install from a local checkout
 pi install ./path/to/coo
 
-# try for one session without installing
+# Or try for one session without installing
 pi -e ./src/index.ts
 ```
 
@@ -21,50 +52,43 @@ Restart Pi or run `/reload` after installing.
 
 ## Usage
 
-Talk to the Lead normally; it delegates state changes through `coo_delegate`. Neither the Worker nor the Reviewer sees the user conversation, and each new Lead turn starts a fresh Worker.
+### Everyday workflow
 
-When meaningful implementation choices are unresolved, the Lead asks you to decide before delegating. After a delegation, the Lead surfaces notable choices and alternatives so you can request follow-up changes.
+Talk to the Lead normally. It answers read-only questions directly, asks you to decide meaningful unresolved choices before delegating, and delegates state changes through `coo_delegate`.
 
-## Response review
+Neither the Worker nor the delegation Reviewer sees your conversation with the Lead. Each new Lead turn starts a fresh Worker, while follow-up `coo_delegate` calls within the same turn reuse that Worker and run a fresh Reviewer against the new brief. When a delegation returns, the Lead inspects the relevant state itself (treating delegation status and reports as inputs, not proof) and surfaces notable choices, alternatives, and anything left unverified.
 
-Run `/coo-review [instructions]` to start a review: an independent Response Reviewer runs one review pass of the latest Lead response against the current user request and relevant accessible state and returns a plain text review. Optional instructions after `/coo-review` focus or redirect that pass, for example `/coo-review review the earlier major response` to review an earlier major Lead response when the latest Lead response is only a short clarification; automatic re-reviews do not re-send those instructions. Each pass writes a sanitized JSON Lines transcript of the active-branch user and Lead text messages, one record per message, to a temporary file under `.agents/tmp/coo/reviewer/` so the Response Reviewer can check earlier conversation when needed, and removes the file when the pass ends. The first review and any manual re-review are user-triggered with `/coo-review`; normal user turns never trigger a review. Every review report, whether it reports issues or not, is shown to you without entering the Lead's context, is saved in the session only if you confirm sending it to the Lead, and requires your explicit confirmation before it is sent; no report is sent automatically.
+### On-demand response review
 
-When you confirm sending a report, the Lead receives it as a handoff and responds. When that Lead turn settles, the retained Response Reviewer session automatically reviews the latest Lead response and shows you the report for another send decision. Automatic re-review repeats only while you keep confirming handoffs; declining a report ends the cycle, and there is no round limit and no automatic Lead handoff.
+Run `/coo-review [instructions]` whenever you want an independent check of a Lead response and the resulting state against your request.
 
-The Response Reviewer keeps warm review context across reviews in the same user cycle; after a new user message, session start, tree navigation, or shutdown it starts over with the latest user request and Lead response, and after a declined, canceled, or aborted review it clears the retained session. A Reviewer model or thinking override change, or a change to the inherited Lead model or thinking level, updates the retained Response Reviewer session in place so its review context is preserved. `/coo-review [instructions]` starts the review without blocking the input loop in interactive and RPC modes and waits for the review to finish in print and JSON modes, and a genuinely new user input aborts an in-flight review, waits for its cleanup, and clears the retained session before the next Lead turn starts. A failed review reports the error and clears the retained session.
+- **Optional steering:** Pass instructions after `/coo-review` to focus or redirect a pass, for example `/coo-review review the earlier major response` when the latest turn was only a brief clarification.
+- **On-demand conversation history:** Each pass writes a temporary sanitized JSON Lines transcript containing only active-branch user and Lead text messages under `.agents/tmp/coo/reviewer/` so the Response Reviewer can inspect earlier turns when needed, then deletes the file when the pass ends.
+- **Explicit handoff control:** Normal turns never trigger a review. Every report is shown only to you, never enters the Lead's context unless you confirm sending it, and is saved in the session only on confirmed handoff.
+- **Follow-up re-reviews:** After you confirm sending a report and the Lead responds, the retained Response Reviewer session automatically re-reviews the Lead's latest response (without re-sending one-time steering instructions) and asks again whether to forward it. The review cycle continues only while you keep confirming handoffs; declining, canceling, or failing a review, sending a new user message, or changing sessions or branches clears the retained session.
 
 ## Reviewer model and thinking
 
-To run the Reviewer or Response Reviewer on a different model or thinking level from the Lead and Worker:
+You can run both Reviewer roles on a different model or thinking level from the Lead and Worker, for example to pair them with a stronger model or a different model family:
 
-- In session, use `/coo-reviewer-model` and `/coo-reviewer-thinking`; pass `reset` or `inherit` to return to matching the Lead.
-- On the command line, pass `--coo-reviewer-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-reviewer-thinking <level>`.
-- In the environment, set `COO_REVIEWER_MODEL` and `COO_REVIEWER_THINKING`.
+- **In session:** Run `/coo-reviewer-model` and `/coo-reviewer-thinking` (pass `reset`, `inherit`, or `default` to match the Lead again). Selections persist across `/resume` and `/tree`.
+- **CLI flags:** Pass `--coo-reviewer-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-reviewer-thinking <level>`.
+- **Environment variables:** Set `COO_REVIEWER_MODEL` and `COO_REVIEWER_THINKING`.
 
-Slash-command selections persist across `/resume` and `/tree` and take precedence over CLI flags and environment variables; an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern. You can change overrides while a delegation or review is running: the active run keeps its current settings, and the change applies to subsequent Reviewer runs, including follow-up `coo_delegate` calls in the same turn. Changing an override while a Response Reviewer session is retained updates that session's model and thinking level in place for the next review instead of starting a fresh session, keeping its retained review context.
+Precedence runs from slash commands, to CLI flags, to environment variables, and an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern. You can change overrides mid-run: active work keeps the settings it started with, subsequent Reviewer runs pick up the new settings, and a retained Response Reviewer session updates in place without losing its review context.
 
-## How it works
+## Boundaries and limits
 
-- The Lead owns the user conversation and final judgment, basing its judgment on the relevant accessible state (including state outside the workspace when applicable) rather than delegation reports alone.
-- The Worker implements the task and follow-up requests, keeping context across rounds within a Lead turn; follow-up `coo_delegate` calls in the same turn reuse that Worker, replace the active brief, and use the current Reviewer override settings.
-- The Reviewer independently reviews the Worker's result against the active brief and applicable project instructions, requesting fixes or returning a clean verdict. A clean verdict after the Reviewer has requested changes triggers a clean-slate confirmation pass.
-- `/coo-review` and the automatic re-review after a confirmed review handoff run a separate Response Reviewer session that reviews the Lead's latest response against the user's request and relevant accessible state and returns a plain text review requiring your confirmation before forwarding; delegation Reviewer sessions, their verdict protocol, and delegation lifecycle are unchanged.
-- The Lead, Worker, Reviewer, and Response Reviewer all load skills and project context. Subagent sessions do not load extensions or MCP servers, and active Lead tools are forwarded only to Worker and delegation Reviewer sessions.
+- **Prompt-enforced boundaries:** The read-only rules for Lead, delegation Reviewer, and Response Reviewer are prompt-enforced rather than OS-sandboxed. Temporary scratch files use `.agents/tmp/coo/lead/`, `.agents/tmp/coo/worker/`, and `.agents/tmp/coo/reviewer/`.
+- **Git ownership:** The Worker may use git when a task requires it; you own the repository and its history.
+- **Sequential execution and round cap:** Only one delegation or review runs at a time, and the Worker-Reviewer loop caps at 20 rounds (at `max_rounds_reached`, the pending change request is returned to the Lead without another Worker pass). New user input aborts an in-flight `/coo-review` before starting the next Lead turn.
+- **Action journal and live activity:** The action journal records only written or edited file paths and executed bash commands, without capturing a pre-task baseline, so pre-existing edits in touched files may appear during review. Live activity logs full bash commands without truncation.
+- **Subagent runtime:** All roles load skills and project context. Subagent sessions do not load extensions or MCP servers and use a fresh `ModelRuntime` (runtime-only provider registrations or API keys on the Lead are not inherited), while active Lead tools are forwarded to the Worker and delegation Reviewer.
 
-## Boundaries
+## Development and license
 
-- The read-only boundary is prompt-enforced, not a sandbox. Lead scratch checks stay under `.agents/tmp/coo/lead/`, both Reviewer roles use `.agents/tmp/coo/reviewer/`, and the Worker uses `.agents/tmp/coo/worker/` for temporary files.
-- The Worker may use git when the task requires it; the user owns the repository and its history.
+- Setup, typecheck, and prompt generation commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
+- Design decisions and implementation trade-offs are in [doc/development.md](doc/development.md).
+- Standalone reusable Pi skills included in this repository are in [skills/README.md](skills/README.md).
 
-## Limits
-
-- Only one delegation runs at a time: concurrent `coo_delegate` calls fail, and `/coo-review` and automatic re-reviews warn or skip while a delegation or review is already running; `/coo-reviewer-*` changes made during active work apply to subsequent Reviewer runs, and new user input aborts an in-flight review.
-- The Worker/Reviewer loop is capped at twenty rounds; at `max_rounds_reached`, the pending change request has not been sent back to the Worker.
-- The action journal records actions, not all effects; there is no baseline diff, so pre-existing changes in touched files may be part of the review, and it stores no file contents or outputs.
-- Live activity logs full bash commands without truncation, which may expose sensitive arguments.
-- Subagent sessions and Reviewer model overrides use a fresh `ModelRuntime`, so runtime-only provider registrations or API keys applied to the Lead session are not inherited, though forwarded Lead tools still run in the Lead session's context.
-- Worker and Reviewer failures preserve the current actions and notify the user.
-
-## Development
-
-Setup and development commands are in [CONTRIBUTING.md](CONTRIBUTING.md); design decisions and trade-offs are in [doc/development.md](doc/development.md). Reusable agent skills are in [skills/README.md](skills/README.md).
+Licensed under the [MIT License](LICENSE).

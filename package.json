@@ -2,7 +2,16 @@
     "name": "coo",
     "version": "0.1.0",
     "private": true,
-    "description": "A sequential Lead / Worker / Reviewer coding agent for Pi",
+    "description": "A sequential multi-agent extension for Pi focused on context isolation and independent review",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/lukbaak/coo.git"
+    },
+    "homepage": "https://github.com/lukbaak/coo#readme",
+    "bugs": {
+        "url": "https://github.com/lukbaak/coo/issues"
+    },
     "type": "module",
     "keywords": [
         "pi-package"

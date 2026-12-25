@@ -37,3 +37,8 @@ node scripts/generate-prompts.mjs
 node scripts/generate-prompts.mjs --check
 ./node_modules/.bin/tsc --noEmit
 ```
+
+## References
+
+- Design decisions and implementation trade-offs: [doc/development.md](doc/development.md)
+- Repository conventions: [AGENTS.md](AGENTS.md)
