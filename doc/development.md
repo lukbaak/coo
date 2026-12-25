@@ -2,7 +2,7 @@
 
 ## Context isolation
 
-Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across three isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, and the Reviewer reviews the state the task affects without Worker history or superseded briefs.
+Obsolete or noisy context significantly degrades model intelligence, so `coo` splits work across isolated contexts: the Lead keeps user alignment free of implementation details, the Worker absorbs exploration and edits within a single Lead turn before being disposed, the Reviewer reviews the state the task affects without Worker history or superseded briefs, and the Response Reviewer keeps its own retained review context.
 
 ## Agent boundaries
 
@@ -14,15 +14,15 @@ The orchestration loop, host contracts, and report stay host-neutral so another 
 
 ## Subagent sessions
 
-Worker and Reviewer are separate in-process Pi sessions with independent context and in-memory session state so subagent transcripts are not persisted separately. Both disable extensions with `noExtensions: true` so they stay out of the shared cwd extension cache and do not create duplicate MCP or extension connections.
+Worker and both Reviewer roles (the delegation Reviewer and the Response Reviewer) are separate in-process Pi sessions with independent context and in-memory session state so subagent transcripts are not persisted separately. All subagent sessions disable extensions with `noExtensions: true` so they stay out of the shared cwd extension cache and do not create duplicate MCP or extension connections.
 
 Subagent sessions load disk settings so custom skill paths and compaction settings apply. Compaction is forced on and overflow compaction is surfaced as a warning because long sessions may otherwise exhaust their context window and summarized history may omit earlier details. `projectTrusted` mirrors the Lead session's project trust so project settings and skills load in subagents too.
 
 ## Forwarded Lead tools
 
-Proxies read a shared mutable handle instead of capturing a context so warm Worker proxies and fresh Reviewer sessions always run against the currently active Lead tool-call context.
+Proxies read a shared mutable handle instead of capturing a context so warm Worker proxies and fresh delegation Reviewer sessions always run against the currently active Lead tool-call context.
 
-Result conversion preserves `outcome.isError` even when Pi sets it without `outcome.result.isError`. It deliberately omits `usage` because `NestedToolCallRunner` already accounts it on the parent coo tool result, and omits `terminate` so forwarded tools cannot short-circuit Worker or Reviewer turns.
+Result conversion preserves `outcome.isError` even when Pi sets it without `outcome.result.isError`. It deliberately omits `usage` because `NestedToolCallRunner` already accounts it on the parent coo tool result, and omits `terminate` so forwarded tools cannot short-circuit Worker or delegation Reviewer turns.
 
 ## Action journal
 
@@ -76,7 +76,7 @@ A follow-up `coo_delegate` call creates a fresh Pi host and Reviewer factory fro
 
 The review is advisory plain text shown to the user and forwarded to the Lead only after explicit confirmation, with no automatic handoff or round limit, because the user decides whether a review should change the Lead's behavior; automatic re-review runs only after a confirmed handoff so reviews cannot multiply without user consent.
 
-Each review pass writes a temporary sanitized JSON Lines transcript under `.agents/tmp/coo/reviewer/` with one record per user or Lead text message on the active branch without clipping, stripping thinking blocks, tool calls, tool results, and non-conversation entries so earlier context stays lossless without crowding the review with raw session noise. The prompt passes the path in `<conversation_transcript>` instead of embedding the transcript to avoid prompt bloat while letting the reviewer read it only when earlier context matters; each pass uses a unique filename to avoid clobbering unrelated scratch files or concurrent sessions and removes the file when the pass ends, including on failures and aborts.
+Each review pass writes a temporary sanitized JSON Lines transcript under `.agents/tmp/coo/reviewer/` with one record per user or Lead text message on the active branch, without clipping and with thinking blocks, tool calls, tool results, and non-conversation entries stripped, so earlier context stays lossless without crowding the review with raw session noise. The prompt passes the path in `<conversation_transcript>` instead of embedding the transcript to avoid prompt bloat while letting the reviewer read it only when earlier context matters; each pass uses a unique filename to avoid clobbering unrelated scratch files or concurrent sessions and removes the file when the pass ends, including on failures and aborts.
 
 The confirmed handoff is a `custom_message` with the `coo_response_reviewer_handoff` type rather than a text-marked user message because custom messages convert to user-role context for the Lead, let the live guards recognize coo's own handoff structurally without firing or spoofing the `input` event, and keep every real user input resetting review state.
 
