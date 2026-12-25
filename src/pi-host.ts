@@ -597,7 +597,7 @@ function fallbackReviewerReport(): ReviewerReport {
 }
 
 const VERDICT_RECOVERY_PROMPT =
-    "You ended the review without a verdict. Call submit_verdict now with the verdict and report.";
+    "You ended the review without a verdict. Call submit_verdict now with your verdict and report.";
 
 interface ReviewerSessionSetup {
     systemPrompt: string;
@@ -650,7 +650,8 @@ async function createPiVerdictReviewer(
     const submitVerdictTool: ToolDefinition<typeof verdictSchema, ReviewerReport> = {
         name: "submit_verdict",
         label: "Submit Reviewer Report",
-        description: "Submit the final review verdict and end this review pass.",
+        description:
+            "Submit the final review verdict and end this review pass. Call alone after all other tool results have returned.",
         executionMode: "sequential",
         parameters: verdictSchema,
         constrainedSampling: { type: "json_schema", strict: "prefer" },

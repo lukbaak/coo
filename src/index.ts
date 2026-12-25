@@ -881,16 +881,15 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     extensionApi.registerTool({
         name: "coo_delegate",
         label: "Delegate Task",
-        description:
-            "Delegate a state-changing task or follow-up and run a Reviewer pass. The first call starts a Worker; later calls before you reply to the user reuse it. After you reply, the next call starts a fresh Worker. The Reviewer sees only this brief, not earlier briefs.",
-        promptSnippet: "Delegate a state-changing task or follow-up to the Worker",
+        description: "Delegate a state-changing task or follow-up through the Worker-Reviewer loop.",
+        promptSnippet: "Delegate a state-changing task or follow-up",
         executionMode: "sequential",
         reachesTools: () => "all",
         constrainedSampling: { type: "json_schema", strict: "prefer" },
         parameters: Type.Object(
             {
                 task: Type.String({
-                    description: "Task or follow-up brief for the Worker.",
+                    description: "Self-contained task or follow-up brief.",
                 }),
             },
             { additionalProperties: false },

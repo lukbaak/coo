@@ -16,8 +16,6 @@ const DEFAULT_MAX_ROUNDS = 20;
 
 export type DelegationStatus = "reviewed_clean" | "no_changes" | "max_rounds_reached" | "worker_error" | "review_error";
 
-export type WorkerMemoryState = "fresh" | "retained";
-
 export interface ActiveTaskSession {
     currentTask: string;
     journal: WorkerAction[];
@@ -32,7 +30,6 @@ export interface ActiveTaskSession {
 
 export interface DelegationOutcome {
     status: DelegationStatus;
-    workerMemory: WorkerMemoryState;
     workerReviewerRounds: number;
     confirmationPasses: number;
     actions: WorkerAction[];
@@ -52,7 +49,6 @@ export type ReviewerFactory = (options?: SubagentCallbacks) => Promise<ReviewerA
 export interface InnerLoopOptions {
     maxRounds?: number;
     reviewerFactory?: ReviewerFactory;
-    workerMemory?: WorkerMemoryState;
     onActivity?: (message: string) => void;
 }
 
@@ -74,7 +70,7 @@ function formatActivityEntry(label: string, text: string): string {
 
 export function formatInitialWorkerPrompt(task: string): string {
     return [
-        "Implement the delegated task.",
+        "Carry out the delegated task.",
         "",
         "<task>",
         task,
@@ -84,7 +80,7 @@ export function formatInitialWorkerPrompt(task: string): string {
 
 export function formatFollowupWorkerPrompt(followupInstructions: string): string {
     return [
-        "Continue the task using the Lead's follow-up brief.",
+        "Carry out the Lead's follow-up brief.",
         "",
         "<lead_followup>",
         followupInstructions,
@@ -101,7 +97,7 @@ function formatReviewerPrompt(
     const header = passKind === "followup" ? "# Follow-Up Review" : "# Review Pass";
     const purpose =
         passKind === "followup"
-            ? "Review the Worker's latest changes against the task."
+            ? "Re-evaluate the Worker's result against <worker_task>."
             : "Review the Worker's result against <worker_task>.";
 
     const sections = [header, purpose];
@@ -110,7 +106,6 @@ function formatReviewerPrompt(
     }
     sections.push(
         [
-            "Worker self-report:",
             "<worker_output>",
             workerOutput.trim() || "(no output)",
             "</worker_output>",
@@ -132,13 +127,11 @@ function formatReviewerPrompt(
 }
 
 function changeRequestPrompt(changeRequest: string, isReplacementReviewer: boolean): string {
-    const intro = isReplacementReviewer
-        ? "A fresh Reviewer with no prior review history requested changes:"
-        : "The Reviewer requested changes:";
+    const purpose = isReplacementReviewer
+        ? "A fresh Reviewer with no prior review history requested changes; take them into account."
+        : "The Reviewer requested changes; take them into account.";
     return [
-        intro,
-        "",
-        "Continue the task, taking the Reviewer's change request into account.",
+        purpose,
         "",
         "<reviewer_change_request>",
         changeRequest,
@@ -163,7 +156,6 @@ function changeRequestFromReport(report: ReviewerReport, label: string): string 
 
 function makeDelegationOutcome(
     status: DelegationStatus,
-    workerMemory: WorkerMemoryState,
     workerReviewerRounds: number,
     confirmationPasses: number,
     actions: WorkerAction[],
@@ -175,7 +167,6 @@ function makeDelegationOutcome(
 ): DelegationOutcome {
     return {
         status,
-        workerMemory,
         workerReviewerRounds,
         confirmationPasses,
         actions: dedupeActions(actions),
@@ -196,11 +187,9 @@ export async function runInnerWorkerReviewerLoop(
 ): Promise<DelegationOutcome> {
     const maxRounds = Math.max(1, options.maxRounds ?? DEFAULT_MAX_ROUNDS);
     const makeReviewer = options.reviewerFactory ?? taskSession.createReviewer;
-    const workerMemory: WorkerMemoryState =
-        options.workerMemory ?? (taskSession.followupCount === 0 ? "fresh" : "retained");
     taskSession.journal.length = 0;
     taskSession.warnings.length = 0;
-    let lastChangeRequest: string | undefined;
+    let pendingChangeRequest: string | undefined;
     const finishDelegation = (
         status: DelegationStatus,
         workerReviewerRounds: number,
@@ -211,13 +200,12 @@ export async function runInnerWorkerReviewerLoop(
     ): DelegationOutcome =>
         makeDelegationOutcome(
             status,
-            workerMemory,
             workerReviewerRounds,
             confirmationPasses,
             taskSession.journal,
             workerOutput,
             reviewerSummary,
-            lastChangeRequest,
+            pendingChangeRequest,
             taskSession.warnings,
             error,
         );
@@ -266,6 +254,8 @@ export async function runInnerWorkerReviewerLoop(
     try {
         for (let round = 1; round <= maxRounds; round += 1) {
             throwIfAborted(signal, "before Worker implementation");
+            const respondingToChangeRequest = pendingChangeRequest !== undefined;
+            pendingChangeRequest = undefined;
 
             emitPhase(`Round ${round}/${maxRounds}: Worker implementing...`);
             let workerResult: WorkerPromptResult;
@@ -299,7 +289,7 @@ export async function runInnerWorkerReviewerLoop(
                 );
             }
 
-            if (!lastChangeRequest && roundActions.length === 0) {
+            if (!respondingToChangeRequest && roundActions.length === 0) {
                 return finishDelegation(
                     "no_changes",
                     round,
@@ -325,18 +315,20 @@ export async function runInnerWorkerReviewerLoop(
                 reviewerAbortStage = "after Reviewer pass";
                 throwIfAborted(signal, reviewerAbortStage);
 
-                reviewerSummary = report.summary?.trim() ?? "";
                 const changeRequest = changeRequestFromReport(report, "Reviewer");
+                const cleanSummary = report.summary?.trim() ?? "";
                 taskSession.hasReviewed = true;
                 if (changeRequest) {
                     options.onActivity?.(formatActivityEntry("Reviewer (changes requested)", changeRequest));
-                    lastChangeRequest = changeRequest;
+                    pendingChangeRequest = changeRequest;
                     currentReviewerRequestedChanges = true;
                     nextWorkerPrompt = changeRequestPrompt(changeRequest, isReplacementReviewer);
                     continue;
                 }
-                options.onActivity?.(formatActivityEntry("Reviewer (clean)", reviewerSummary));
-                lastChangeRequest = undefined;
+                options.onActivity?.(formatActivityEntry("Reviewer (clean)", cleanSummary));
+                if (!currentReviewerRequestedChanges) {
+                    reviewerSummary = cleanSummary;
+                }
             } catch (error) {
                 if (signal?.aborted) throw taskAbortedError(reviewerAbortStage);
                 return finishDelegation(
@@ -370,20 +362,20 @@ export async function runInnerWorkerReviewerLoop(
                     confirmationAbortStage = "after clean-slate confirmation pass";
                     throwIfAborted(signal, confirmationAbortStage);
 
-                    reviewerSummary = freshReport.summary?.trim() ?? "";
                     const freshChangeRequest = changeRequestFromReport(freshReport, "Fresh Reviewer");
+                    const freshCleanSummary = freshReport.summary?.trim() ?? "";
                     taskSession.hasReviewed = true;
                     if (freshChangeRequest) {
                         options.onActivity?.(
                             formatActivityEntry("Fresh Reviewer (changes requested)", freshChangeRequest),
                         );
                         currentReviewerRequestedChanges = true;
-                        lastChangeRequest = freshChangeRequest;
+                        pendingChangeRequest = freshChangeRequest;
                         nextWorkerPrompt = changeRequestPrompt(freshChangeRequest, true);
                         continue;
                     }
+                    reviewerSummary = freshCleanSummary;
                     options.onActivity?.(formatActivityEntry("Fresh Reviewer (clean)", reviewerSummary));
-                    lastChangeRequest = undefined;
                 } catch (error) {
                     if (signal?.aborted) throw taskAbortedError(confirmationAbortStage);
                     return finishDelegation(
@@ -456,7 +448,7 @@ export async function startNewTaskSession(
             formatInitialWorkerPrompt(currentTask),
             onStatus,
             signal,
-            { onActivity, workerMemory: "fresh" },
+            { onActivity },
         );
         return { taskSession, outcome };
     } catch (error) {
@@ -484,6 +476,6 @@ export async function followupTaskSession(
         formatFollowupWorkerPrompt(followupInstructions),
         onStatus,
         signal,
-        { onActivity, reviewerFactory: options.reviewerFactory, workerMemory: "retained" },
+        { onActivity, reviewerFactory: options.reviewerFactory },
     );
 }

@@ -57,7 +57,7 @@ export function formatLeadReviewerInitialPrompt(userRequest: string, leadRespons
     return [
         "# Review",
         "",
-        "Review the latest agent response against the user's request and the relevant state.",
+        "Review the agent's response against <user_request> and the relevant state.",
         "",
         "<user_request>",
         userRequest.trim(),
@@ -73,7 +73,7 @@ export function formatLeadReviewerFollowupPrompt(leadResponse: string): string {
     return [
         "# Follow-Up Review",
         "",
-        "Review the agent's latest response against the original request and relevant state.",
+        "Review the agent's latest response against <user_request> and the relevant state.",
         "",
         "<agent_response>",
         leadResponse.trim(),
@@ -87,13 +87,13 @@ export function formatLeadReviewerReportForUser(report: string): string {
 
 export function formatLeadReviewerHandoffMessage(report: string): string {
     return [
-        "Your latest response was reviewed by an independent reviewer. This report is advisory:",
+        "An independent reviewer produced this advisory report on your latest response:",
         "",
         "<reviewer_report>",
         report.trim(),
         "</reviewer_report>",
         "",
-        "Decide whether any follow-up action is needed.",
+        "Decide whether any follow-up action is needed, and respond with any updates or reasoning.",
     ].join("\n");
 }
 
