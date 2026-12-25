@@ -10,6 +10,7 @@ import {
     type ExtensionCommandContext,
     type ExtensionContext,
     type ExtensionToolContext,
+    type SessionEntry,
     type Theme,
     type ToolDefinition,
     type ToolRenderResultOptions,
@@ -22,6 +23,7 @@ import {
     RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE,
     RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
     ResponseReviewerSessionStore,
+    withResponseReviewerTranscriptFile,
 } from "./response-reviewer.ts";
 import { createResponseReviewerReportDialog } from "./response-reviewer-report-dialog.ts";
 import {
@@ -443,6 +445,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     async function runResponseReviewPass(
         extensionContext: ExtensionContext,
         reviewContext: { userRequest: string; leadResponse: string },
+        branchEntries: readonly SessionEntry[],
     ): Promise<void> {
         const reviewAbortController = new AbortController();
         let resolveReviewCompletion: (() => void) | undefined;
@@ -466,25 +469,31 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             };
             let report: string;
             try {
-                report = await responseReviewerSessionStore.runReview({
-                    modelSelection,
-                    userRequest: reviewContext.userRequest,
-                    leadResponse: reviewContext.leadResponse,
-                    createAgent: async () => {
-                        const agentHost = await createPiHost(extensionContext, undefined, activeOverrides);
-                        return agentHost.createResponseReviewer({
-                            onToolStart: (toolName) => {
-                                setStatus(extensionContext, `coo: Response Reviewer: ${toolName}`);
-                                updateResponseReviewerProgressStatus(`Response Reviewer: ${toolName}`);
+                report = await withResponseReviewerTranscriptFile(
+                    extensionContext.cwd,
+                    branchEntries,
+                    (transcriptPath) =>
+                        responseReviewerSessionStore.runReview({
+                            modelSelection,
+                            userRequest: reviewContext.userRequest,
+                            leadResponse: reviewContext.leadResponse,
+                            transcriptPath,
+                            createAgent: async () => {
+                                const agentHost = await createPiHost(extensionContext, undefined, activeOverrides);
+                                return agentHost.createResponseReviewer({
+                                    onToolStart: (toolName) => {
+                                        setStatus(extensionContext, `coo: Response Reviewer: ${toolName}`);
+                                        updateResponseReviewerProgressStatus(`Response Reviewer: ${toolName}`);
+                                    },
+                                    onActivity: (message) => {
+                                        if (extensionContext.mode === "print") writeHeadlessActivity(message);
+                                        appendResponseReviewerProgressActivity(message);
+                                    },
+                                });
                             },
-                            onActivity: (message) => {
-                                if (extensionContext.mode === "print") writeHeadlessActivity(message);
-                                appendResponseReviewerProgressActivity(message);
-                            },
-                        });
-                    },
-                    signal: reviewAbortController.signal,
-                });
+                            signal: reviewAbortController.signal,
+                        }),
+                );
             } catch (error) {
                 clearResponseReviewerProgressWidget();
                 if (!reviewAbortController.signal.aborted) {
@@ -861,7 +870,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 commandContext.ui.notify("Cannot run a response review while the Lead is running.", "warning");
                 return;
             }
-            const reviewContext = extractResponseReviewContext(commandContext.sessionManager.getBranch());
+            const branchEntries = commandContext.sessionManager.getBranch();
+            const reviewContext = extractResponseReviewContext(branchEntries);
             if (reviewContext.kind === "missing_user_request") {
                 commandContext.ui.notify("No user request found in this session yet.", "warning");
                 return;
@@ -871,10 +881,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 return;
             }
             if (commandContext.hasUI) {
-                void runResponseReviewPass(commandContext, reviewContext);
+                void runResponseReviewPass(commandContext, reviewContext, branchEntries);
                 return;
             }
-            await runResponseReviewPass(commandContext, reviewContext);
+            await runResponseReviewPass(commandContext, reviewContext, branchEntries);
         },
     });
 
@@ -1001,7 +1011,8 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             setIdleStatus(extensionContext);
             return;
         }
-        const reviewContext = extractResponseReviewContext(extensionContext.sessionManager.getBranch());
+        const branchEntries = extensionContext.sessionManager.getBranch();
+        const reviewContext = extractResponseReviewContext(branchEntries);
         if (reviewContext.kind !== "found") {
             resetResponseReviewState();
             reportResponseReviewWarning(
@@ -1013,7 +1024,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
             setIdleStatus(extensionContext);
             return;
         }
-        void runResponseReviewPass(extensionContext, reviewContext);
+        void runResponseReviewPass(extensionContext, reviewContext, branchEntries);
     });
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {

@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { ResponseReviewerAgent, ResponseReviewerModelSelection } from "./agent-host.ts";
 import { parseThinkingLevel } from "./reviewer-overrides.ts";
 
 export const RESPONSE_REVIEWER_REPORT_ENTRY_TYPE = "coo_response_reviewer_report";
 export const RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE = "coo_response_reviewer_handoff";
+export const RESPONSE_REVIEWER_TRANSCRIPT_DIRECTORY = ".agents/tmp/coo/reviewer";
 
 export type ResponseReviewContextResult =
     | { kind: "found"; userRequest: string; leadResponse: string }
@@ -11,17 +15,17 @@ export type ResponseReviewContextResult =
     | { kind: "missing_lead_response" };
 
 function contentText(content: unknown): string {
-    if (typeof content === "string") return content;
+    if (typeof content === "string") return content.trim();
     if (!Array.isArray(content)) return "";
     const textParts: string[] = [];
     for (const part of content) {
         if (!part || typeof part !== "object") continue;
         const candidate = part as { type?: unknown; text?: unknown };
-        if (candidate.type === "text" && typeof candidate.text === "string") {
+        if (candidate.type === "text" && typeof candidate.text === "string" && candidate.text.trim().length > 0) {
             textParts.push(candidate.text);
         }
     }
-    return textParts.join("\n");
+    return textParts.join("\n").trim();
 }
 
 export function extractResponseReviewContext(entries: readonly SessionEntry[]): ResponseReviewContextResult {
@@ -33,14 +37,14 @@ export function extractResponseReviewContext(entries: readonly SessionEntry[]): 
         if (entry.type !== "message") return;
         const message = entry.message;
         if (message.role === "user") {
-            const text = contentText(message.content).trim();
+            const text = contentText(message.content);
             if (!text) return;
             latestUserRequest = text;
             latestUserRequestIndex = index;
             return;
         }
         if (message.role === "assistant") {
-            const text = contentText(message.content).trim();
+            const text = contentText(message.content);
             if (!text) return;
             latestLeadResponse = text;
             latestLeadResponseIndex = index;
@@ -53,7 +57,77 @@ export function extractResponseReviewContext(entries: readonly SessionEntry[]): 
     return { kind: "found", userRequest: latestUserRequest, leadResponse: latestLeadResponse };
 }
 
-export function formatResponseReviewerInitialPrompt(userRequest: string, leadResponse: string): string {
+export function formatResponseReviewerTranscript(entries: readonly SessionEntry[]): string {
+    const messageSections: string[] = [];
+    for (const entry of entries) {
+        if (entry.type !== "message") continue;
+        const message = entry.message;
+        if (message.role !== "user" && message.role !== "assistant") continue;
+        const text = contentText(message.content);
+        if (!text) continue;
+        const roleLabel = message.role === "user" ? "User" : "Agent";
+        messageSections.push(`## ${roleLabel}\n\n${text}`);
+    }
+    if (messageSections.length === 0) return "";
+    return `# Conversation Transcript\n\n${messageSections.join("\n\n")}\n`;
+}
+
+export interface ResponseReviewerTranscriptFile {
+    relativePath: string;
+    absolutePath: string;
+}
+
+function responseReviewerTranscriptFileName(now: Date): string {
+    const timestamp = now.toISOString().replace(/[:.]/g, "-");
+    return `response-reviewer-transcript-${timestamp}-${randomUUID()}.md`;
+}
+
+export async function removeResponseReviewerTranscriptFile(
+    transcriptFile: ResponseReviewerTranscriptFile,
+): Promise<void> {
+    try {
+        await rm(transcriptFile.absolutePath, { force: true });
+    } catch {
+    }
+}
+
+export async function writeResponseReviewerTranscriptFile(
+    cwd: string,
+    entries: readonly SessionEntry[],
+    now: Date = new Date(),
+): Promise<ResponseReviewerTranscriptFile> {
+    const fileName = responseReviewerTranscriptFileName(now);
+    const relativePath = `${RESPONSE_REVIEWER_TRANSCRIPT_DIRECTORY}/${fileName}`;
+    const absolutePath = join(cwd, RESPONSE_REVIEWER_TRANSCRIPT_DIRECTORY, fileName);
+    const transcriptFile = { relativePath, absolutePath };
+    try {
+        await mkdir(join(cwd, RESPONSE_REVIEWER_TRANSCRIPT_DIRECTORY), { recursive: true });
+        await writeFile(absolutePath, formatResponseReviewerTranscript(entries), "utf8");
+    } catch (error) {
+        await removeResponseReviewerTranscriptFile(transcriptFile);
+        throw error;
+    }
+    return transcriptFile;
+}
+
+export async function withResponseReviewerTranscriptFile<T>(
+    cwd: string,
+    entries: readonly SessionEntry[],
+    runReview: (transcriptPath: string) => Promise<T>,
+): Promise<T> {
+    const transcriptFile = await writeResponseReviewerTranscriptFile(cwd, entries);
+    try {
+        return await runReview(transcriptFile.relativePath);
+    } finally {
+        await removeResponseReviewerTranscriptFile(transcriptFile);
+    }
+}
+
+export function formatResponseReviewerInitialPrompt(
+    userRequest: string,
+    leadResponse: string,
+    transcriptPath: string,
+): string {
     return [
         "# Review",
         "",
@@ -66,10 +140,14 @@ export function formatResponseReviewerInitialPrompt(userRequest: string, leadRes
         "<agent_response>",
         leadResponse.trim(),
         "</agent_response>",
+        "",
+        "<conversation_transcript>",
+        transcriptPath.trim(),
+        "</conversation_transcript>",
     ].join("\n");
 }
 
-export function formatResponseReviewerFollowupPrompt(leadResponse: string): string {
+export function formatResponseReviewerFollowupPrompt(leadResponse: string, transcriptPath: string): string {
     return [
         "# Follow-Up Review",
         "",
@@ -78,6 +156,10 @@ export function formatResponseReviewerFollowupPrompt(leadResponse: string): stri
         "<agent_response>",
         leadResponse.trim(),
         "</agent_response>",
+        "",
+        "<conversation_transcript>",
+        transcriptPath.trim(),
+        "</conversation_transcript>",
     ].join("\n");
 }
 
@@ -120,6 +202,7 @@ export interface ResponseReviewerReviewRequest {
     modelSelection: ResponseReviewerModelSelection;
     userRequest: string;
     leadResponse: string;
+    transcriptPath: string;
     createAgent: () => Promise<ResponseReviewerAgent>;
     signal?: AbortSignal;
 }
@@ -185,8 +268,12 @@ export class ResponseReviewerSessionStore {
             this.retainedSession = retainedSession;
         }
         const promptText = retainedSession.hasReviewContext
-            ? formatResponseReviewerFollowupPrompt(request.leadResponse)
-            : formatResponseReviewerInitialPrompt(request.userRequest, request.leadResponse);
+            ? formatResponseReviewerFollowupPrompt(request.leadResponse, request.transcriptPath)
+            : formatResponseReviewerInitialPrompt(
+                  request.userRequest,
+                  request.leadResponse,
+                  request.transcriptPath,
+              );
         try {
             const review = await retainedSession.agent.review(promptText, request.signal);
             if (request.signal?.aborted) throw new Error("Task aborted.");
