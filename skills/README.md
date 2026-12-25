@@ -12,4 +12,4 @@ Install it separately from `coo` by copying `docs-cleanup/` into your project's 
 pi --skill ./skills/docs-cleanup
 ```
 
-Then use `/skill:docs-cleanup` in session.
+Then run `/skill:docs-cleanup [scope or constraints]` in session; omit arguments to review the whole repository.

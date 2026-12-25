@@ -6,27 +6,17 @@ disable-model-invocation: true
 
 # Docs cleanup
 
-Review all documentation files, comments, and docstrings in the repository for content that no longer earns its place. Examples include stale claims, duplication, and contradictions. Use arguments after the command to narrow the scope or add constraints; otherwise review the whole repository.
+Review repository documentation, comments, and docstrings for content that no longer earns its place. If arguments follow the command, apply them as scope or constraints for this run; otherwise review the whole repository.
 
-Check claims against the current repository and recent changes. Follow the repository's `AGENTS.md` and existing conventions. Preserve content that readers or maintainers still need, such as required API or legal documentation and comments or docstrings that explain non-obvious decisions or constraints. Do not change executable behavior.
+Boundaries and output:
 
-## What to cut
+- Never change executable behavior.
+- Verify documentation claims against the current repository and follow its existing conventions.
+- Preserve content readers or maintainers still need, such as required API or legal notices and notes explaining non-obvious decisions or constraints.
+- Apply focused edits by default and summarize what changed; if the request is review-only, report findings without modifying files.
 
-Cut content that no longer earns its place. Common targets:
+Cleanup and writing preferences:
 
-- Details that are stale, contradicted, obsolete, or otherwise low-value.
-- Duplicated or overlapping explanations. Merge useful content into one authoritative place instead of adding another version.
-- Comments and docstrings that restate code instead of adding information the code cannot express.
-- Writing that adds noise rather than meaning.
-
-## How to write
-
-Prefer clear, plain writing:
-
-- Use the repository's exact names and existing terminology.
-- Use enumerations only when each item prevents a distinct mistake; otherwise state the general rule. When you give examples, make clear they are illustrative rather than exhaustive.
-- Cut words that do no work and prefer short, everyday words.
-- Make every sentence clear on first read: keep one idea per sentence, name who does what, and avoid ambiguous references.
-- When a writing rule makes a sentence worse, fix the sentence another way or leave it alone.
-
-Apply focused edits when cleanup is requested. If the request is review-only, report findings without changing files. Summarize what changed, merged, or removed.
+- Cut inaccurate, outdated, or low-value content, including comments and docstrings that only restate the code.
+- Consolidate overlapping explanations into one authoritative place rather than keeping parallel copies.
+- Prefer plain, concise prose, and use enumerations only when the list is exhaustive or each item prevents a distinct mistake (mark examples as illustrative rather than exhaustive).
