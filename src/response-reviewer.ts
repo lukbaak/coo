@@ -57,19 +57,26 @@ export function extractResponseReviewContext(entries: readonly SessionEntry[]): 
     return { kind: "found", userRequest: latestUserRequest, leadResponse: latestLeadResponse };
 }
 
+interface ResponseReviewerTranscriptRecord {
+    role: "user" | "agent";
+    content: string;
+}
+
 export function formatResponseReviewerTranscript(entries: readonly SessionEntry[]): string {
-    const messageSections: string[] = [];
+    const transcriptRecords: ResponseReviewerTranscriptRecord[] = [];
     for (const entry of entries) {
         if (entry.type !== "message") continue;
         const message = entry.message;
         if (message.role !== "user" && message.role !== "assistant") continue;
         const text = contentText(message.content);
         if (!text) continue;
-        const roleLabel = message.role === "user" ? "User" : "Agent";
-        messageSections.push(`## ${roleLabel}\n\n${text}`);
+        transcriptRecords.push({
+            role: message.role === "user" ? "user" : "agent",
+            content: text,
+        });
     }
-    if (messageSections.length === 0) return "";
-    return `# Conversation Transcript\n\n${messageSections.join("\n\n")}\n`;
+    if (transcriptRecords.length === 0) return "";
+    return `${transcriptRecords.map((record) => JSON.stringify(record)).join("\n")}\n`;
 }
 
 export interface ResponseReviewerTranscriptFile {
@@ -79,7 +86,7 @@ export interface ResponseReviewerTranscriptFile {
 
 function responseReviewerTranscriptFileName(now: Date): string {
     const timestamp = now.toISOString().replace(/[:.]/g, "-");
-    return `response-reviewer-transcript-${timestamp}-${randomUUID()}.md`;
+    return `response-reviewer-transcript-${timestamp}-${randomUUID()}.jsonl`;
 }
 
 export async function removeResponseReviewerTranscriptFile(
