@@ -446,6 +446,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         extensionContext: ExtensionContext,
         reviewContext: { userRequest: string; leadResponse: string },
         branchEntries: readonly SessionEntry[],
+        reviewInstructions?: string,
     ): Promise<void> {
         const reviewAbortController = new AbortController();
         let resolveReviewCompletion: (() => void) | undefined;
@@ -478,6 +479,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                             userRequest: reviewContext.userRequest,
                             leadResponse: reviewContext.leadResponse,
                             transcriptPath,
+                            reviewInstructions,
                             createAgent: async () => {
                                 const agentHost = await createPiHost(extensionContext, undefined, activeOverrides);
                                 return agentHost.createResponseReviewer({
@@ -851,13 +853,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     });
 
     extensionApi.registerCommand(RESPONSE_REVIEW_COMMAND, {
-        description: "Run an independent review of the latest Lead response",
+        description: "Run an independent review of a Lead response with optional instructions",
         handler: async (args, commandContext) => {
-            const trimmedArgs = args.trim();
-            if (trimmedArgs) {
-                commandContext.ui.notify("/coo-review does not take arguments.", "warning");
-                return;
-            }
+            const reviewInstructions = args.trim() || undefined;
             if (delegationInFlight) {
                 commandContext.ui.notify("Cannot run a response review while a delegation is running.", "warning");
                 return;
@@ -881,10 +879,10 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 return;
             }
             if (commandContext.hasUI) {
-                void runResponseReviewPass(commandContext, reviewContext, branchEntries);
+                void runResponseReviewPass(commandContext, reviewContext, branchEntries, reviewInstructions);
                 return;
             }
-            await runResponseReviewPass(commandContext, reviewContext, branchEntries);
+            await runResponseReviewPass(commandContext, reviewContext, branchEntries, reviewInstructions);
         },
     });
 

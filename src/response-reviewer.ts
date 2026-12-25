@@ -130,10 +130,17 @@ export async function withResponseReviewerTranscriptFile<T>(
     }
 }
 
+function formatReviewInstructionsSection(reviewInstructions: string | undefined): string[] {
+    const trimmedReviewInstructions = reviewInstructions?.trim();
+    if (!trimmedReviewInstructions) return [];
+    return ["", "<review_instructions>", trimmedReviewInstructions, "</review_instructions>"];
+}
+
 export function formatResponseReviewerInitialPrompt(
     userRequest: string,
     leadResponse: string,
     transcriptPath: string,
+    reviewInstructions?: string,
 ): string {
     return [
         "# Review",
@@ -151,10 +158,15 @@ export function formatResponseReviewerInitialPrompt(
         "<conversation_transcript>",
         transcriptPath.trim(),
         "</conversation_transcript>",
+        ...formatReviewInstructionsSection(reviewInstructions),
     ].join("\n");
 }
 
-export function formatResponseReviewerFollowupPrompt(leadResponse: string, transcriptPath: string): string {
+export function formatResponseReviewerFollowupPrompt(
+    leadResponse: string,
+    transcriptPath: string,
+    reviewInstructions?: string,
+): string {
     return [
         "# Follow-Up Review",
         "",
@@ -167,6 +179,7 @@ export function formatResponseReviewerFollowupPrompt(leadResponse: string, trans
         "<conversation_transcript>",
         transcriptPath.trim(),
         "</conversation_transcript>",
+        ...formatReviewInstructionsSection(reviewInstructions),
     ].join("\n");
 }
 
@@ -176,7 +189,7 @@ export function formatResponseReviewerReportForUser(report: string): string {
 
 export function formatResponseReviewerHandoffMessage(report: string): string {
     return [
-        "An independent reviewer produced this advisory report on your latest response:",
+        "An independent reviewer produced this advisory report on your response:",
         "",
         "<reviewer_report>",
         report.trim(),
@@ -210,6 +223,7 @@ export interface ResponseReviewerReviewRequest {
     userRequest: string;
     leadResponse: string;
     transcriptPath: string;
+    reviewInstructions?: string;
     createAgent: () => Promise<ResponseReviewerAgent>;
     signal?: AbortSignal;
 }
@@ -275,11 +289,16 @@ export class ResponseReviewerSessionStore {
             this.retainedSession = retainedSession;
         }
         const promptText = retainedSession.hasReviewContext
-            ? formatResponseReviewerFollowupPrompt(request.leadResponse, request.transcriptPath)
+            ? formatResponseReviewerFollowupPrompt(
+                  request.leadResponse,
+                  request.transcriptPath,
+                  request.reviewInstructions,
+              )
             : formatResponseReviewerInitialPrompt(
                   request.userRequest,
                   request.leadResponse,
                   request.transcriptPath,
+                  request.reviewInstructions,
               );
         try {
             const review = await retainedSession.agent.review(promptText, request.signal);
