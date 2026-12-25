@@ -65,7 +65,7 @@ Run `/coo-review [instructions]` whenever you want an independent check of a Lea
 - **Optional steering:** Pass instructions after `/coo-review` to focus or redirect a pass, for example `/coo-review review the earlier major response` when the latest turn was only a brief clarification.
 - **On-demand conversation history:** Each pass writes a temporary sanitized JSON Lines transcript containing only active-branch user and Lead text messages under `.agents/tmp/coo/reviewer/` so the Response Reviewer can inspect earlier turns when needed, then deletes the file when the pass ends.
 - **Explicit handoff control:** Normal turns never trigger a review. Every report is shown only to you, never enters the Lead's context unless you confirm sending it, and is saved in the session only on confirmed handoff.
-- **Follow-up re-reviews:** After you confirm sending a report and the Lead responds, the retained Response Reviewer session automatically re-reviews the Lead's latest response (without re-sending one-time steering instructions) and asks again whether to forward it. The review cycle continues only while you keep confirming handoffs; declining, canceling, or failing a review, sending a new user message, or changing sessions or branches clears the retained session.
+- **Follow-up re-reviews:** After you confirm sending a report and the Lead responds, the retained Response Reviewer session automatically re-reviews the Lead's latest response (without re-sending one-time steering instructions) and asks again whether to forward it. The review cycle continues only while you keep confirming handoffs; a declined, canceled, or failed review, a new user message, or a session or branch change clears the retained session.
 
 ## Reviewer model and thinking
 
@@ -75,7 +75,7 @@ You can run both Reviewer roles on a different model or thinking level from the 
 - **CLI flags:** Pass `--coo-reviewer-model <pattern>` (for example `provider/model` or `provider/model:thinking`) and `--coo-reviewer-thinking <level>`.
 - **Environment variables:** Set `COO_REVIEWER_MODEL` and `COO_REVIEWER_THINKING`.
 
-Precedence runs from slash commands, to CLI flags, to environment variables, and an explicit thinking override takes precedence over a `:thinking` suffix on the model pattern. You can change overrides mid-run: active work keeps the settings it started with, subsequent Reviewer runs pick up the new settings, and a retained Response Reviewer session updates in place without losing its review context.
+Overrides apply in order: slash commands, then CLI flags, then environment variables. An explicit thinking override takes precedence over a `:thinking` suffix on the model pattern. You can change overrides mid-run: active work keeps the settings it started with, subsequent Reviewer runs pick up the new settings, and a retained Response Reviewer session updates in place without losing its review context.
 
 ## Boundaries and limits
 
