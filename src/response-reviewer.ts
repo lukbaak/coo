@@ -183,17 +183,66 @@ export function formatResponseReviewerFollowupPrompt(
     ].join("\n");
 }
 
-export function formatResponseReviewerReportForUser(report: string): string {
-    return ["## Reviewer Report", "", report.trim()].join("\n");
+export interface ResponseReviewerReportEntryData {
+    report: string;
+    userComment?: string;
 }
 
-export function formatResponseReviewerHandoffMessage(report: string): string {
+export type ResponseReviewerReportEntryValue = ResponseReviewerReportEntryData | string;
+
+export function normalizeResponseReviewerUserComment(userComment: string | undefined): string | undefined {
+    const trimmedUserComment = userComment?.trim();
+    return trimmedUserComment ? trimmedUserComment : undefined;
+}
+
+export function formatResponseReviewerReportForUser(report: string, userComment?: string): string {
+    const sections = ["## Reviewer Report", "", report.trim()];
+    const normalizedUserComment = normalizeResponseReviewerUserComment(userComment);
+    if (normalizedUserComment) {
+        sections.push("", "## Comment for Lead", "", normalizedUserComment);
+    }
+    return sections.join("\n");
+}
+
+export function parseResponseReviewerReportEntryValue(
+    value: unknown,
+): ResponseReviewerReportEntryValue | undefined {
+    if (typeof value === "string") return value ? value : undefined;
+    if (!value || typeof value !== "object") return undefined;
+    const candidate = value as { report?: unknown; userComment?: unknown };
+    if (typeof candidate.report !== "string") return undefined;
+    if (candidate.userComment !== undefined && typeof candidate.userComment !== "string") return undefined;
+    return candidate.userComment === undefined
+        ? { report: candidate.report }
+        : { report: candidate.report, userComment: candidate.userComment };
+}
+
+export function formatResponseReviewerReportEntryForUser(entryValue: ResponseReviewerReportEntryValue): string {
+    if (typeof entryValue === "string") return formatResponseReviewerReportForUser(entryValue);
+    return formatResponseReviewerReportForUser(entryValue.report, entryValue.userComment);
+}
+
+function formatResponseReviewerUserCommentSection(userComment: string | undefined): string[] {
+    const normalizedUserComment = normalizeResponseReviewerUserComment(userComment);
+    if (!normalizedUserComment) return [];
+    return [
+        "",
+        "The user added this comment about how to interpret the report. Where it conflicts with the reviewer report, the user comment takes precedence:",
+        "",
+        "<user_comment>",
+        normalizedUserComment,
+        "</user_comment>",
+    ];
+}
+
+export function formatResponseReviewerHandoffMessage(report: string, userComment?: string): string {
     return [
         "An independent reviewer produced this advisory report on your response:",
         "",
         "<reviewer_report>",
         report.trim(),
         "</reviewer_report>",
+        ...formatResponseReviewerUserCommentSection(userComment),
         "",
         "Decide whether any follow-up action is needed, and respond with any updates or reasoning.",
     ].join("\n");

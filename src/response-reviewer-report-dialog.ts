@@ -4,21 +4,32 @@ import {
     type Theme,
     type ThemeBg,
 } from "@earendil-works/pi-coding-agent";
-import { formatResponseReviewerReportForUser } from "./response-reviewer.ts";
+import { Input, visibleWidth, type Focusable } from "@earendil-works/pi-tui";
+import {
+    formatResponseReviewerReportForUser,
+    normalizeResponseReviewerUserComment,
+} from "./response-reviewer.ts";
 
 const RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT = "↑↓/PgUp/PgDn scroll";
 const RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT = "↑↓ scroll";
+const RESPONSE_REVIEWER_REPORT_COMMENT_LABEL = "Comment for Lead: ";
+const RESPONSE_REVIEWER_REPORT_COMMENT_PLACEHOLDER = "one-line comment for the Lead";
 
 export interface ResponseReviewerReportDialogTui {
     terminal: { rows: number };
     requestRender(): void;
 }
 
-export interface ResponseReviewerReportDialogComponent {
+export interface ResponseReviewerReportDialogComponent extends Focusable {
     render(width: number): string[];
     handleInput(data: string): void;
     invalidate(): void;
     dispose(): void;
+}
+
+export interface ResponseReviewerReportDialogResult {
+    confirmed: boolean;
+    userComment?: string;
 }
 
 export interface ResponseReviewerReportDialogOptions {
@@ -27,7 +38,7 @@ export interface ResponseReviewerReportDialogOptions {
     theme: Theme;
     keybindings: KeybindingsManager;
     signal: AbortSignal;
-    done: (confirmed: boolean) => void;
+    done: (result: ResponseReviewerReportDialogResult) => void;
 }
 
 function fitResponseReviewerReportDialogLine(text: string, width: number): string {
@@ -54,67 +65,7 @@ function formatControlsVariant(
     return parts.join(theme.fg("muted", "  ·  "));
 }
 
-function formatResponseReviewerReportControls(theme: Theme, width: number): string {
-    if (width <= 0) return "";
-    const variants = [
-        formatControlsVariant(
-            theme,
-            [
-                ["y/Enter", " send to Lead"],
-                ["n/Esc", " don't send"],
-            ],
-            RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y/Enter", " send"],
-                ["n/Esc", " discard"],
-            ],
-            RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y/Enter", " send"],
-                ["n/Esc", " discard"],
-            ],
-            RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y", " send"],
-                ["n", " discard"],
-            ],
-            RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y/Enter", " send"],
-                ["n/Esc", " discard"],
-            ],
-            undefined,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y", " send"],
-                ["n", " discard"],
-            ],
-            undefined,
-        ),
-        formatControlsVariant(
-            theme,
-            [
-                ["y", " send"],
-                ["n", " no"],
-            ],
-            undefined,
-        ),
-        formatControlsVariant(theme, [["y/n", ""]], undefined),
-    ];
+function fitControlsVariant(variants: string[], width: number): string {
     for (const variant of variants) {
         const visualLines = truncateToVisualLines(
             variant,
@@ -126,6 +77,121 @@ function formatResponseReviewerReportControls(theme: Theme, width: number): stri
         if (visualLines.length === 1) return visualLines[0] ?? " ".repeat(width);
     }
     return fitResponseReviewerReportDialogLine(variants[variants.length - 1] ?? "", width);
+}
+
+function formatResponseReviewerReportControls(
+    theme: Theme,
+    width: number,
+    editingComment: boolean,
+    hasCommentDraft: boolean,
+): string {
+    if (width <= 0) return "";
+    if (editingComment) {
+        return fitControlsVariants(
+            theme,
+            [
+                { entries: [["Enter/Esc", " back to report"]] },
+                { entries: [["Enter/Esc", " back"]] },
+                { entries: [["Enter/Esc", ""]] },
+            ],
+            width,
+        );
+    }
+    const commentLeadAction = hasCommentDraft ? "edit comment for the Lead" : "add comment for the Lead";
+    const commentAction = hasCommentDraft ? "edit comment" : "add comment";
+    const commentShortAction = hasCommentDraft ? "edit" : "comment";
+    return fitControlsVariants(
+        theme,
+        [
+            {
+                entries: [
+                    ["c", ` ${commentLeadAction}`],
+                    ["y", " send to Lead"],
+                    ["n", " don't send"],
+                ],
+                scrollHint: RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
+            },
+            {
+                entries: [
+                    ["c", ` ${commentLeadAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+                scrollHint: RESPONSE_REVIEWER_REPORT_FULL_SCROLL_HINT,
+            },
+            {
+                entries: [
+                    ["c", ` ${commentLeadAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+                scrollHint: RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+            },
+            {
+                entries: [
+                    ["c", ` ${commentLeadAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+            },
+            {
+                entries: [
+                    ["c", ` ${commentAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+                scrollHint: RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+            },
+            {
+                entries: [
+                    ["c", ` ${commentShortAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+                scrollHint: RESPONSE_REVIEWER_REPORT_SHORT_SCROLL_HINT,
+            },
+            {
+                entries: [
+                    ["c", ` ${commentAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+            },
+            {
+                entries: [
+                    ["c", ` ${commentShortAction}`],
+                    ["y", " send"],
+                    ["n", " discard"],
+                ],
+            },
+            {
+                entries: [
+                    ["c", ` ${commentShortAction}`],
+                    ["y", " send"],
+                    ["n", " no"],
+                ],
+            },
+            {
+                entries: [
+                    ["c", ` ${commentShortAction}`],
+                    ["y/n", ""],
+                ],
+            },
+            { entries: [["c/y/n", ""]] },
+        ],
+        width,
+    );
+}
+
+function fitControlsVariants(
+    theme: Theme,
+    variants: Array<{ entries: Array<[string, string]>; scrollHint?: string }>,
+    width: number,
+): string {
+    return fitControlsVariant(
+        variants.map(({ entries, scrollHint }) => formatControlsVariant(theme, entries, scrollHint)),
+        width,
+    );
 }
 
 function formatResponseReviewerReportHeader(
@@ -147,6 +213,49 @@ function formatResponseReviewerReportSeparator(theme: Theme, width: number): str
     return theme.bg("userMessageBg", theme.fg("border", "─".repeat(width)));
 }
 
+function formatResponseReviewerReportCommentLine(theme: Theme, width: number, draft: string): string {
+    if (width <= 0) return "";
+    const label = theme.fg("accent", theme.bold(RESPONSE_REVIEWER_REPORT_COMMENT_LABEL));
+    const body =
+        draft.length > 0
+            ? theme.fg("userMessageText", draft)
+            : theme.fg("muted", RESPONSE_REVIEWER_REPORT_COMMENT_PLACEHOLDER);
+    return backgroundColorLine(theme, "userMessageBg", `${label}${body}`, width);
+}
+
+interface ResponseReviewerReportDialogLayout {
+    includeHeader: boolean;
+    includeTopSeparator: boolean;
+    includeBottomSeparator: boolean;
+    bodyHeight: number;
+}
+
+function responseReviewerReportDialogLayout(
+    terminalHeight: number,
+    showCommentLine: boolean,
+): ResponseReviewerReportDialogLayout {
+    if (!showCommentLine) {
+        const separatorLineCount = terminalHeight >= 5 ? 2 : terminalHeight === 4 ? 1 : 0;
+        return {
+            includeHeader: true,
+            includeTopSeparator: separatorLineCount === 2,
+            includeBottomSeparator: separatorLineCount >= 1,
+            bodyHeight: Math.max(0, terminalHeight - 2 - separatorLineCount),
+        };
+    }
+    return {
+        includeHeader: terminalHeight >= 4,
+        includeTopSeparator: terminalHeight >= 5,
+        includeBottomSeparator: false,
+        bodyHeight:
+            terminalHeight >= 5
+                ? terminalHeight - 4
+                : terminalHeight === 4 || terminalHeight === 3
+                  ? 1
+                  : 0,
+    };
+}
+
 export function createResponseReviewerReportDialog(
     options: ResponseReviewerReportDialogOptions,
 ): ResponseReviewerReportDialogComponent {
@@ -154,17 +263,32 @@ export function createResponseReviewerReportDialog(
     let cachedWidth = -1;
     let cachedReportLines: string[] = [];
     let cachedControlsWidth = -1;
+    let cachedControlsState = "";
     let cachedControlsLine = "";
     let scrollOffset = 0;
     let viewportHeight = 1;
     let totalReportLines = 1;
     let closed = false;
+    let editingComment = false;
+    let focused = false;
+    const commentInput = new Input({
+        prompt: "",
+        placeholder: RESPONSE_REVIEWER_REPORT_COMMENT_PLACEHOLDER,
+        placeholderStyle: (text) => options.theme.fg("muted", text),
+    });
+
+    function currentCommentDraft(): string {
+        return commentInput.getValue();
+    }
 
     function finish(confirmed: boolean): void {
         if (closed) return;
         closed = true;
         options.signal.removeEventListener("abort", handleAbort);
-        options.done(confirmed);
+        const userComment = confirmed
+            ? normalizeResponseReviewerUserComment(currentCommentDraft())
+            : undefined;
+        options.done(userComment ? { confirmed: true, userComment } : { confirmed });
     }
 
     function handleAbort(): void {
@@ -188,12 +312,17 @@ export function createResponseReviewerReportDialog(
     }
 
     function controlsLineForWidth(width: number): string {
-        if (cachedControlsWidth === width) return cachedControlsLine;
+        const hasCommentDraft = currentCommentDraft().length > 0;
+        const controlsState = `${editingComment ? "editing" : "navigating"}:${hasCommentDraft ? "draft" : "empty"}`;
+        if (cachedControlsWidth === width && cachedControlsState === controlsState) {
+            return cachedControlsLine;
+        }
         cachedControlsLine = options.theme.bg(
             "selectedBg",
-            formatResponseReviewerReportControls(options.theme, width),
+            formatResponseReviewerReportControls(options.theme, width, editingComment, hasCommentDraft),
         );
         cachedControlsWidth = width;
+        cachedControlsState = controlsState;
         return cachedControlsLine;
     }
 
@@ -211,10 +340,126 @@ export function createResponseReviewerReportDialog(
         options.tui.requestRender();
     }
 
+    function handleCommentEditingInput(data: string): void {
+        if (options.keybindings.matches(data, "tui.input.newLine") || data === "\n") {
+            return;
+        }
+        if (
+            options.keybindings.matches(data, "tui.select.confirm") ||
+            options.keybindings.matches(data, "tui.input.submit") ||
+            data === "\r"
+        ) {
+            editingComment = false;
+            options.tui.requestRender();
+            return;
+        }
+        if (options.keybindings.matches(data, "tui.select.cancel") || data === "\x1b") {
+            editingComment = false;
+            options.tui.requestRender();
+            return;
+        }
+        commentInput.handleInput(data);
+        options.tui.requestRender();
+    }
+
+    function editingCommentLineForWidth(width: number): string {
+        if (width <= 0) return "";
+        const labelWidth = visibleWidth(RESPONSE_REVIEWER_REPORT_COMMENT_LABEL);
+        const showLabel = width > labelWidth;
+        const labelStyled = showLabel
+            ? options.theme.fg("accent", options.theme.bold(RESPONSE_REVIEWER_REPORT_COMMENT_LABEL))
+            : "";
+        const inputWidth = showLabel ? width - labelWidth : width;
+        const inputLine = commentInput.render(inputWidth)[0] ?? "";
+        return options.theme.bg(
+            "selectedBg",
+            `${labelStyled}${options.theme.fg("userMessageText", inputLine)}`,
+        );
+    }
+
+    function handleReportNavigationInput(data: string): void {
+        if (data === "c" || data === "C") {
+            editingComment = true;
+            options.tui.requestRender();
+            return;
+        }
+        if (data === "y") {
+            finish(true);
+            return;
+        }
+        if (data === "n") {
+            finish(false);
+            return;
+        }
+        if (options.keybindings.matches(data, "tui.select.up") || data === "k") {
+            shiftScroll(-1);
+            return;
+        }
+        if (options.keybindings.matches(data, "tui.select.down") || data === "j") {
+            shiftScroll(1);
+            return;
+        }
+        if (options.keybindings.matches(data, "tui.select.pageUp") || data === "b") {
+            shiftScroll(-viewportHeight);
+            return;
+        }
+        if (options.keybindings.matches(data, "tui.select.pageDown") || data === "f") {
+            shiftScroll(viewportHeight);
+            return;
+        }
+        if (data === "g") {
+            scrollOffset = 0;
+            clampScrollOffset();
+            options.tui.requestRender();
+            return;
+        }
+        if (data === "G") {
+            scrollOffset = maximumScrollOffset();
+            clampScrollOffset();
+            options.tui.requestRender();
+        }
+    }
+
+    function headerLineForWidth(renderWidth: number, bodyHeight: number): string {
+        return bodyHeight > 0
+            ? formatResponseReviewerReportHeader(
+                  options.theme,
+                  renderWidth,
+                  scrollOffset + 1,
+                  Math.min(totalReportLines, scrollOffset + bodyHeight),
+                  totalReportLines,
+              )
+            : formatResponseReviewerReportHeader(
+                  options.theme,
+                  renderWidth,
+                  undefined,
+                  undefined,
+                  totalReportLines,
+              );
+    }
+
+    function visibleReportBodyLines(renderWidth: number, bodyHeight: number): string[] {
+        const reportLines = reportLinesForWidth(renderWidth);
+        const visibleReportLines = reportLines.slice(scrollOffset, scrollOffset + bodyHeight);
+        const emptyBodyLine = options.theme.bg("userMessageBg", " ".repeat(renderWidth));
+        const lines = [...visibleReportLines];
+        for (let index = visibleReportLines.length; index < bodyHeight; index += 1) {
+            lines.push(emptyBodyLine);
+        }
+        return lines;
+    }
+
     options.signal.addEventListener("abort", handleAbort, { once: true });
     if (options.signal.aborted) finish(false);
 
     return {
+        get focused(): boolean {
+            return focused;
+        },
+        set focused(value: boolean) {
+            focused = value;
+            commentInput.focused = value;
+        },
         render(width: number): string[] {
             if (closed) return [];
             const terminalHeight = Math.floor(options.tui.terminal.rows);
@@ -224,38 +469,31 @@ export function createResponseReviewerReportDialog(
             const reportLines = reportLinesForWidth(renderWidth);
             totalReportLines = reportLines.length;
             const controlsLine = controlsLineForWidth(renderWidth);
+            const commentDraft = currentCommentDraft();
+            const showCommentLine = editingComment || commentDraft.length > 0;
             if (terminalHeight === 1) {
                 viewportHeight = 1;
                 clampScrollOffset();
+                if (editingComment) return [editingCommentLineForWidth(renderWidth)];
                 return [controlsLine];
             }
-            const separatorLineCount = terminalHeight >= 5 ? 2 : terminalHeight === 4 ? 1 : 0;
-            const bodyHeight = Math.max(0, terminalHeight - 2 - separatorLineCount);
-            viewportHeight = Math.max(1, bodyHeight);
+            const layout = responseReviewerReportDialogLayout(terminalHeight, showCommentLine);
+            viewportHeight = Math.max(1, layout.bodyHeight);
             clampScrollOffset();
-            const headerLine =
-                bodyHeight > 0
-                    ? formatResponseReviewerReportHeader(
-                          options.theme,
-                          renderWidth,
-                          scrollOffset + 1,
-                          Math.min(totalReportLines, scrollOffset + bodyHeight),
-                          totalReportLines,
-                      )
-                    : formatResponseReviewerReportHeader(options.theme, renderWidth, undefined, undefined, totalReportLines);
-            const lines: string[] = [headerLine];
-            if (separatorLineCount === 2) {
+            const lines: string[] = [];
+            if (layout.includeHeader) lines.push(headerLineForWidth(renderWidth, layout.bodyHeight));
+            if (layout.includeTopSeparator) {
                 lines.push(formatResponseReviewerReportSeparator(options.theme, renderWidth));
             }
-            if (bodyHeight > 0) {
-                const visibleReportLines = reportLines.slice(scrollOffset, scrollOffset + bodyHeight);
-                lines.push(...visibleReportLines);
-                const emptyBodyLine = options.theme.bg("userMessageBg", " ".repeat(renderWidth));
-                for (let index = visibleReportLines.length; index < bodyHeight; index += 1) {
-                    lines.push(emptyBodyLine);
-                }
+            if (layout.bodyHeight > 0) lines.push(...visibleReportBodyLines(renderWidth, layout.bodyHeight));
+            if (showCommentLine) {
+                lines.push(
+                    editingComment
+                        ? editingCommentLineForWidth(renderWidth)
+                        : formatResponseReviewerReportCommentLine(options.theme, renderWidth, commentDraft),
+                );
             }
-            if (separatorLineCount >= 1) {
+            if (layout.includeBottomSeparator) {
                 lines.push(formatResponseReviewerReportSeparator(options.theme, renderWidth));
             }
             lines.push(controlsLine);
@@ -263,47 +501,19 @@ export function createResponseReviewerReportDialog(
         },
         handleInput(data: string): void {
             if (closed) return;
-            if (options.keybindings.matches(data, "tui.select.confirm") || data === "y" || data === "Y") {
-                finish(true);
+            if (editingComment) {
+                handleCommentEditingInput(data);
                 return;
             }
-            if (options.keybindings.matches(data, "tui.select.cancel") || data === "n" || data === "N") {
-                finish(false);
-                return;
-            }
-            if (options.keybindings.matches(data, "tui.select.up") || data === "k") {
-                shiftScroll(-1);
-                return;
-            }
-            if (options.keybindings.matches(data, "tui.select.down") || data === "j") {
-                shiftScroll(1);
-                return;
-            }
-            if (options.keybindings.matches(data, "tui.select.pageUp") || data === "b") {
-                shiftScroll(-viewportHeight);
-                return;
-            }
-            if (options.keybindings.matches(data, "tui.select.pageDown") || data === "f") {
-                shiftScroll(viewportHeight);
-                return;
-            }
-            if (data === "g") {
-                scrollOffset = 0;
-                clampScrollOffset();
-                options.tui.requestRender();
-                return;
-            }
-            if (data === "G") {
-                scrollOffset = maximumScrollOffset();
-                clampScrollOffset();
-                options.tui.requestRender();
-            }
+            handleReportNavigationInput(data);
         },
         invalidate(): void {
             cachedWidth = -1;
             cachedReportLines = [];
             cachedControlsWidth = -1;
+            cachedControlsState = "";
             cachedControlsLine = "";
+            commentInput.invalidate();
         },
         dispose(): void {
             finish(false);

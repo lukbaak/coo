@@ -19,13 +19,21 @@ import { Type } from "typebox";
 import {
     extractResponseReviewContext,
     formatResponseReviewerHandoffMessage,
+    formatResponseReviewerReportEntryForUser,
     formatResponseReviewerReportForUser,
+    normalizeResponseReviewerUserComment,
+    parseResponseReviewerReportEntryValue,
     RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE,
     RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
     ResponseReviewerSessionStore,
     withResponseReviewerTranscriptFile,
+    type ResponseReviewerReportEntryData,
+    type ResponseReviewerReportEntryValue,
 } from "./response-reviewer.ts";
-import { createResponseReviewerReportDialog } from "./response-reviewer-report-dialog.ts";
+import {
+    createResponseReviewerReportDialog,
+    type ResponseReviewerReportDialogResult,
+} from "./response-reviewer-report-dialog.ts";
 import {
     followupTaskSession,
     startNewTaskSession,
@@ -193,10 +201,18 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     let responseReviewerReportWidgetContext: ExtensionContext | null = null;
     const responseReviewerSessionStore = new ResponseReviewerSessionStore();
 
-    extensionApi.registerEntryRenderer<string>(RESPONSE_REVIEWER_REPORT_ENTRY_TYPE, (entry) => {
-        if (!entry.data || typeof entry.data !== "string") return undefined;
-        return new UserMessageComponent(formatResponseReviewerReportForUser(entry.data), getMarkdownTheme(), 1);
-    });
+    extensionApi.registerEntryRenderer<ResponseReviewerReportEntryValue>(
+        RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
+        (entry) => {
+            const reportEntryValue = parseResponseReviewerReportEntryValue(entry.data);
+            if (!reportEntryValue) return undefined;
+            return new UserMessageComponent(
+                formatResponseReviewerReportEntryForUser(reportEntryValue),
+                getMarkdownTheme(),
+                1,
+            );
+        },
+    );
 
     function getCurrentReviewerOverrides(): ReviewerModelOverrides {
         return resolveReviewerOverrides((name) => extensionApi.getFlag(name), process.env, sessionReviewerOverrides);
@@ -384,9 +400,9 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
         extensionContext: ExtensionContext,
         report: string,
         signal: AbortSignal,
-    ): Promise<boolean> {
-        if (signal.aborted) return false;
-        const confirmation = extensionContext.ui.custom<boolean>(
+    ): Promise<ResponseReviewerReportDialogResult> {
+        if (signal.aborted) return { confirmed: false };
+        const confirmation = extensionContext.ui.custom<ResponseReviewerReportDialogResult>(
             (tui, theme, keybindings, done) =>
                 createResponseReviewerReportDialog({
                     report,
@@ -406,33 +422,30 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 },
             },
         );
-        return (await confirmation) === true;
+        return (await confirmation) ?? { confirmed: false };
     }
 
-    function confirmResponseReviewerReport(
-        extensionContext: ExtensionContext,
+    function waitForUiDialogWithAbort<T>(
         signal: AbortSignal,
-    ): Promise<boolean> {
-        if (signal.aborted) return Promise.resolve(false);
-        return new Promise<boolean>((resolve, reject) => {
-            const onAbort = () => resolve(false);
+        abortedValue: T,
+        showDialog: () => Promise<T>,
+    ): Promise<T> {
+        if (signal.aborted) return Promise.resolve(abortedValue);
+        return new Promise<T>((resolve, reject) => {
+            const onAbort = () => resolve(abortedValue);
             signal.addEventListener("abort", onAbort, { once: true });
-            let confirmation: Promise<boolean>;
+            let dialog: Promise<T>;
             try {
-                confirmation = extensionContext.ui.confirm(
-                    "Send Reviewer report to Lead?",
-                    "",
-                    { signal },
-                );
+                dialog = showDialog();
             } catch (error) {
                 signal.removeEventListener("abort", onAbort);
                 reject(error);
                 return;
             }
-            Promise.resolve(confirmation).then(
-                (confirmed) => {
+            Promise.resolve(dialog).then(
+                (value) => {
                     signal.removeEventListener("abort", onAbort);
-                    resolve(confirmed);
+                    resolve(value);
                 },
                 (error) => {
                     signal.removeEventListener("abort", onAbort);
@@ -440,6 +453,44 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 },
             );
         });
+    }
+
+    function confirmResponseReviewerReport(
+        extensionContext: ExtensionContext,
+        signal: AbortSignal,
+    ): Promise<boolean> {
+        return waitForUiDialogWithAbort(signal, false, () =>
+            extensionContext.ui.confirm("Send Reviewer report to Lead?", "", { signal }),
+        );
+    }
+
+    function promptResponseReviewerUserComment(
+        extensionContext: ExtensionContext,
+        signal: AbortSignal,
+    ): Promise<string | undefined> {
+        return waitForUiDialogWithAbort(signal, undefined, () =>
+            extensionContext.ui.input(
+                "Optional one-line comment for the Lead (empty sends without a comment)",
+                "One-line comment for the Lead on how to interpret this report",
+                { signal },
+            ),
+        );
+    }
+
+    async function confirmResponseReviewerReportInUi(
+        extensionContext: ExtensionContext,
+        report: string,
+        signal: AbortSignal,
+    ): Promise<ResponseReviewerReportDialogResult> {
+        if (extensionContext.mode === "tui" && typeof extensionContext.ui.custom === "function") {
+            return confirmResponseReviewerReportInTui(extensionContext, report, signal);
+        }
+        displayResponseReview(extensionContext, report);
+        const confirmed = await confirmResponseReviewerReport(extensionContext, signal);
+        if (!confirmed || signal.aborted) return { confirmed: false };
+        const userComment = await promptResponseReviewerUserComment(extensionContext, signal);
+        if (userComment === undefined) return { confirmed: false };
+        return { confirmed: true, userComment };
     }
 
     async function runResponseReviewPass(
@@ -516,29 +567,30 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                 clearResponseReviewerAfterReview = true;
                 return;
             }
-            let confirmed: boolean;
-            if (extensionContext.mode === "tui" && typeof extensionContext.ui.custom === "function") {
-                confirmed = await confirmResponseReviewerReportInTui(
-                    extensionContext,
-                    report,
-                    reviewAbortController.signal,
-                );
-            } else {
-                displayResponseReview(extensionContext, report);
-                confirmed = await confirmResponseReviewerReport(extensionContext, reviewAbortController.signal);
-            }
+            const confirmation = await confirmResponseReviewerReportInUi(
+                extensionContext,
+                report,
+                reviewAbortController.signal,
+            );
             clearResponseReviewerReportWidget();
-            if (!confirmed || reviewAbortController.signal.aborted) {
+            if (!confirmation.confirmed || reviewAbortController.signal.aborted) {
                 awaitingLeadResponseForReviewHandoff = false;
                 clearResponseReviewerAfterReview = true;
                 return;
             }
-            extensionApi.appendEntry<string>(RESPONSE_REVIEWER_REPORT_ENTRY_TYPE, report);
+            const userComment = normalizeResponseReviewerUserComment(confirmation.userComment);
+            const reportEntryData: ResponseReviewerReportEntryData = userComment
+                ? { report, userComment }
+                : { report };
+            extensionApi.appendEntry<ResponseReviewerReportEntryValue>(
+                RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
+                reportEntryData,
+            );
             awaitingLeadResponseForReviewHandoff = true;
             extensionApi.sendMessage(
                 {
                     customType: RESPONSE_REVIEWER_HANDOFF_MESSAGE_TYPE,
-                    content: formatResponseReviewerHandoffMessage(report),
+                    content: formatResponseReviewerHandoffMessage(report, userComment),
                     display: false,
                 },
                 { triggerTurn: true },
