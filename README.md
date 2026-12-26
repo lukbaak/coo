@@ -2,7 +2,7 @@
 
 A sequential multi-agent extension for [Pi](https://pi.dev) focused on context isolation and independent review.
 
-`coo` separates user alignment, implementation, and review into isolated contexts arranged as nested `Lead - Worker - Reviewer` units. Each review runs in a fresh context to catch issues the working context may overlook, while final judgment stays with the layer that holds the full intent.
+`coo` separates user alignment, implementation, and review into isolated contexts arranged as nested `Lead - Worker - Reviewer` units. Reviewing in a separate context catches issues the working context may overlook, while final judgment stays with the layer that holds the full intent.
 
 [Why coo](#why-coo) · [Architecture](#architecture) · [Quick start](#quick-start) · [Usage](#usage) · [Reviewer model and thinking](#reviewer-model-and-thinking) · [Boundaries and limits](#boundaries-and-limits)
 
@@ -10,7 +10,7 @@ A sequential multi-agent extension for [Pi](https://pi.dev) focused on context i
 
 `coo` is based on two working assumptions about how context affects LLM judgment:
 
-- **Accumulated context creates blind spots:** As prior conversation and working history accumulate in a session, a model tends to anchor on its earlier framing. Giving a separate Reviewer a fresh context lets it inspect the resulting state without inheriting that history.
+- **Accumulated context creates blind spots:** As prior conversation and working history accumulate in a session, a model tends to anchor on its earlier framing. Giving a separate Reviewer its own context lets it inspect the resulting state without inheriting that history.
 - **Isolated context is also incomplete:** A Reviewer does not see the full chain of reasoning behind earlier decisions, so it can miss nuance or misread intent. In `coo`, a Reviewer's feedback is input rather than the final word: the layer with the fuller context decides how to act on it and whether further changes are warranted.
 
 This leads to different trade-offs from other common patterns:
@@ -27,7 +27,7 @@ Each Reviewer operates on the context appropriate to its layer: the delegation R
 
 ![coo architecture](doc/architecture.png)
 
-**Shortcut paths (dashed arrows):** Review adds latency and token cost, so each layer includes a direct return path when review is unnecessary. At the delegation layer, review is skipped automatically (`no_changes`) when the Worker records no state-changing actions, and read-only requests are answered directly by the Lead without delegating. At the session layer, normal turns return straight to you, and you invoke `/coo-review` only when a response warrants review.
+**Shortcut paths (dashed arrows):** Review adds latency and token cost, so each layer includes a direct return path when review is unnecessary. At the delegation layer, review is skipped automatically (`no_changes`) when the Worker records no write, edit, or bash actions in its first pass, and read-only requests are answered directly by the Lead without delegating. At the session layer, normal turns return straight to you, and you invoke `/coo-review` only when a response warrants review.
 
 **Clean-slate confirmation:** A Reviewer can also anchor on its own earlier review rounds. When a delegation Reviewer requests changes and later reports clean, `coo` runs a confirmation pass with a fresh Reviewer session before accepting the result.
 
@@ -65,7 +65,7 @@ Run `/coo-review [instructions]` whenever you want an independent check of a Lea
 - **Optional steering:** Pass instructions after `/coo-review` to focus or redirect a pass, for example `/coo-review review the earlier major response` when the latest turn was only a brief clarification.
 - **On-demand conversation history:** Each pass writes a temporary sanitized JSON Lines transcript containing only active-branch user and Lead text messages under `.agents/tmp/coo/reviewer/` so the Response Reviewer can inspect earlier turns when needed, then deletes the file when the pass ends.
 - **Explicit handoff control:** Normal turns never trigger a review. Every report is shown only to you, never enters the Lead's context unless you confirm sending it, and is saved in the session only on confirmed handoff.
-- **Optional one-line comment for the Lead:** When confirming a report, you can attach an optional comment for the Lead about how to interpret it, and the Lead handoff states that the comment takes precedence over the reviewer report where they conflict. In the TUI report dialog, press `c` to add or edit a single-line comment inline; `Ctrl+J` does nothing, `Enter` or `Esc` returns to the report keeping the draft, and only lowercase `y` sends while only lowercase `n` cancels (`Enter` and `Esc` do nothing in navigation). Other UI modes prompt after the send confirmation, where an empty answer sends without a comment and canceling cancels the handoff. The comment goes only to the Lead with the report and never to the Response Reviewer; it is not carried over or reused on later follow-up handoffs, though a later follow-up handoff can have its own newly entered comment, and it appears with the saved report in session history.
+- **Optional one-line comment for the Lead:** When confirming a report, you can attach an optional comment for the Lead about how to interpret it, and the Lead handoff states that the comment takes precedence over the reviewer report where they conflict. In the TUI report dialog, press `c` to add or edit a single-line comment inline. In the comment editor, `Ctrl+J` does nothing and `Enter` or `Esc` returns to the report keeping the draft; while navigating the report, only lowercase `y` sends, only lowercase `n` cancels, and `Enter` or `Esc` do nothing. Other UI modes prompt after the send confirmation, where an empty answer sends without a comment and canceling cancels the handoff. The comment goes only to the Lead with the report and never to the Response Reviewer; it is not carried over or reused on later follow-up handoffs, though a later follow-up handoff can have its own newly entered comment, and it appears with the saved report in session history.
 - **Follow-up re-reviews:** After you confirm sending a report and the Lead responds, the retained Response Reviewer session automatically re-reviews the Lead's latest response (without re-sending one-time steering instructions) and asks again whether to forward it. The review cycle continues only while you keep confirming handoffs; a declined, canceled, or failed review, a new user message, or a session or branch change clears the retained session.
 
 ## Reviewer model and thinking
