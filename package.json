@@ -31,13 +31,6 @@
         "prepack": "node scripts/generate-prompts.mjs",
         "dev": "node scripts/generate-prompts.mjs && pi -e ./src/index.ts"
     },
-    "devEngines": {
-        "packageManager": {
-            "name": "pnpm",
-            "version": "12.25.1",
-            "onFail": "download"
-        }
-    },
     "packageManager": "pnpm@12.25.1",
     "devDependencies": {
         "@earendil-works/pi-coding-agent": "^1.9.0",
