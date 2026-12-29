@@ -1,5 +1,4 @@
 import {
-    dedupeFilePathsInActions,
     writeActionJournalFile,
     type ActionJournalFile,
     type WorkerAction,
@@ -33,7 +32,6 @@ export interface DelegationOutcome {
     status: DelegationStatus;
     workerReviewerRounds: number;
     confirmationPasses: number;
-    actions: WorkerAction[];
     actionRecordPath: string;
     workerOutput: string;
     reviewerSummary: string;
@@ -151,7 +149,6 @@ function makeDelegationOutcome(
     status: DelegationStatus,
     workerReviewerRounds: number,
     confirmationPasses: number,
-    actions: WorkerAction[],
     actionRecordPath: string,
     workerOutput: string,
     reviewerSummary: string,
@@ -163,7 +160,6 @@ function makeDelegationOutcome(
         status,
         workerReviewerRounds,
         confirmationPasses,
-        actions: dedupeFilePathsInActions(actions),
         actionRecordPath,
         workerOutput,
         reviewerSummary,
@@ -199,7 +195,6 @@ export async function runInnerWorkerReviewerLoop(
             status,
             workerReviewerRounds,
             confirmationPasses,
-            taskSession.journal,
             actionRecordPath,
             workerOutput,
             reviewerSummary,
