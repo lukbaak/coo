@@ -155,9 +155,7 @@ export function formatResponseReviewerInitialPrompt(
         leadResponse.trim(),
         "</agent_response>",
         "",
-        "<conversation_transcript>",
-        transcriptPath.trim(),
-        "</conversation_transcript>",
+        `Conversation transcript: ${transcriptPath.trim()}`,
         ...formatReviewInstructionsSection(reviewInstructions),
     ].join("\n");
 }
@@ -176,9 +174,7 @@ export function formatResponseReviewerFollowupPrompt(
         leadResponse.trim(),
         "</agent_response>",
         "",
-        "<conversation_transcript>",
-        transcriptPath.trim(),
-        "</conversation_transcript>",
+        `Conversation transcript: ${transcriptPath.trim()}`,
         ...formatReviewInstructionsSection(reviewInstructions),
     ].join("\n");
 }
