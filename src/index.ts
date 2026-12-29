@@ -16,6 +16,7 @@ import {
     type ToolRenderResultOptions,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { DelegationActionJournalStore } from "./action-journal.ts";
 import {
     extractResponseReviewContext,
     formatResponseReviewerHandoffMessage,
@@ -200,6 +201,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
     let responseReviewerProgressActivityLines: string[] = [];
     let responseReviewerReportWidgetContext: ExtensionContext | null = null;
     const responseReviewerSessionStore = new ResponseReviewerSessionStore();
+    const delegationActionJournalStore = new DelegationActionJournalStore();
 
     extensionApi.registerEntryRenderer<ResponseReviewerReportEntryValue>(
         RESPONSE_REVIEWER_REPORT_ENTRY_TYPE,
@@ -979,6 +981,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                         extensionToolContext,
                         existingDelegation.toolContextHandle,
                     );
+                    const actionJournalFile = delegationActionJournalStore.reserve(extensionToolContext.cwd);
                     outcome = await followupTaskSession(
                         existingDelegation.taskSession,
                         parameters.task,
@@ -987,6 +990,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                         onActivity,
                         {
                             reviewerFactory: (callbacks) => followupAgentHost.createReviewer(callbacks),
+                            actionJournalFile,
                         },
                     );
                 } else {
@@ -1000,10 +1004,12 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
                         extensionToolContext,
                         toolContextHandle,
                     );
+                    const actionJournalFile = delegationActionJournalStore.reserve(extensionToolContext.cwd);
                     const { taskSession, outcome: newOutcome } = await startNewTaskSession(
                         agentHost,
                         {
                             task: parameters.task,
+                            actionJournalFile,
                         },
                         signal,
                         onStatus,
@@ -1030,6 +1036,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_start", async (_event, extensionContext) => {
         clearActiveDelegation();
+        await delegationActionJournalStore.clear();
         await resetResponseReviewState();
         sessionReviewerOverrides = readSessionReviewerOverrides(extensionContext.sessionManager.getBranch());
         const activeTools = new Set(extensionApi.getActiveTools().filter((name) => !LEAD_DENY_TOOLS.has(name)));
@@ -1051,6 +1058,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("agent_settled", async (event, extensionContext) => {
         clearActiveDelegation();
+        await delegationActionJournalStore.clear();
         const shouldRunAutomaticReview = awaitingLeadResponseForReviewHandoff;
         awaitingLeadResponseForReviewHandoff = false;
         if (!shouldRunAutomaticReview || event.aborted) {
@@ -1079,6 +1087,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_tree", async (_event, extensionContext) => {
         clearActiveDelegation();
+        await delegationActionJournalStore.clear();
         await resetResponseReviewState();
         sessionReviewerOverrides = readSessionReviewerOverrides(extensionContext.sessionManager.getBranch());
         setIdleStatus(extensionContext);
@@ -1086,6 +1095,7 @@ export default function cooExtension(extensionApi: ExtensionAPI): void {
 
     extensionApi.on("session_shutdown", async () => {
         clearActiveDelegation();
+        await delegationActionJournalStore.clear();
         await resetResponseReviewState();
     });
 

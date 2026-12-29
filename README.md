@@ -82,9 +82,9 @@ Overrides apply in order: slash commands, then CLI flags, then environment varia
 
 ## Boundaries and limits
 
-- **Prompt-enforced boundaries:** The read-only rules for Lead, delegation Reviewer, and Response Reviewer are prompt-enforced rather than OS-sandboxed. Temporary scratch files use `.agents/tmp/coo/lead/`, `.agents/tmp/coo/worker/`, and `.agents/tmp/coo/reviewer/`.
+- **Prompt-enforced boundaries:** The read-only rules for Lead, delegation Reviewer, and Response Reviewer are prompt-enforced rather than OS-sandboxed. Temporary scratch files use `.agents/tmp/coo/lead/`, `.agents/tmp/coo/worker/`, and `.agents/tmp/coo/reviewer/`, while extension-managed action records use `.agents/tmp/coo/worker-actions/`.
 - **Sequential execution and round cap:** Only one delegation or review runs at a time, and the Worker-Reviewer loop caps at 20 rounds. New user input aborts an in-flight `/coo-review` before starting the next Lead turn.
-- **Review scope and live logs:** Delegation tracks only written or edited file paths and executed bash commands without capturing a pre-task baseline, so pre-existing edits in touched files may appear during review. Live activity logs full bash commands, which may expose sensitive arguments.
+- **Review scope and live logs:** Delegation records written or edited file paths and executed bash commands in temporary action-record files (removed when the Lead turn ends) without capturing a pre-task baseline, so pre-existing edits in touched files may appear during review. Live activity logs full bash commands, which may expose sensitive arguments.
 - **Subagent runtime:** All roles load skills and project context. Subagent sessions do not load extensions or MCP servers and do not inherit runtime-only provider registrations or API keys set on the Lead, while active Lead tools are forwarded to the Worker and delegation Reviewer.
 
 ## Development and license

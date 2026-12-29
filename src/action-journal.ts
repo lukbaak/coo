@@ -1,4 +1,8 @@
-import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+export const WORKER_ACTION_JOURNAL_DIRECTORY = ".agents/tmp/coo/worker-actions";
 
 export type WorkerAction =
     | { kind: "write"; path: string }
@@ -34,33 +38,89 @@ export function formatActionJournal(actions: WorkerAction[]): string {
     const fileLines = actions.filter(isFileAction).map(formatFileAction);
     const bashLines = actions
         .filter(isBashAction)
+        .reverse()
         .map((action, index) => formatBashAction(action, index + 1));
     return [
         formatJournalSection("Files written or edited:", fileLines),
-        formatJournalSection("Commands executed:", bashLines),
+        formatJournalSection("Commands executed (newest first):", bashLines),
     ].join("\n\n");
 }
 
-function bashCommandKey(command: string): string {
-    const digest = createHash("sha256").update(command).digest("hex");
-    return `bash\0${command.length}\0${digest}`;
-}
-
-function actionKey(action: WorkerAction): string {
-    return action.kind === "bash"
-        ? bashCommandKey(action.command)
-        : `file\0${action.path}`;
-}
-
-export function dedupeActions(actions: WorkerAction[]): WorkerAction[] {
-    const seen = new Set<string>();
+export function dedupeFilePathsInActions(actions: WorkerAction[]): WorkerAction[] {
+    const seenFilePaths = new Set<string>();
     const keptActions: WorkerAction[] = [];
     for (let index = actions.length - 1; index >= 0; index -= 1) {
         const action = actions[index]!;
-        const key = actionKey(action);
-        if (seen.has(key)) continue;
-        seen.add(key);
+        if (isFileAction(action)) {
+            if (seenFilePaths.has(action.path)) continue;
+            seenFilePaths.add(action.path);
+        }
         keptActions.push(action);
     }
     return keptActions.reverse();
+}
+
+export interface ActionJournalFile {
+    callNumber: number;
+    relativePath: string;
+    absolutePath: string;
+}
+
+export function createActionJournalFile(
+    cwd: string,
+    callNumber: number,
+    runId: string = randomUUID(),
+): ActionJournalFile {
+    const fileName = `action-journal-${callNumber}.txt`;
+    return {
+        callNumber,
+        relativePath: `${WORKER_ACTION_JOURNAL_DIRECTORY}/${runId}/${fileName}`,
+        absolutePath: join(cwd, WORKER_ACTION_JOURNAL_DIRECTORY, runId, fileName),
+    };
+}
+
+export async function writeActionJournalFile(
+    actionJournalFile: ActionJournalFile,
+    actions: WorkerAction[],
+): Promise<void> {
+    await mkdir(dirname(actionJournalFile.absolutePath), { recursive: true });
+    await writeFile(
+        actionJournalFile.absolutePath,
+        `${formatActionJournal(dedupeFilePathsInActions(actions))}\n`,
+        "utf8",
+    );
+}
+
+export class DelegationActionJournalStore {
+    private readonly createRunId: () => string;
+    private currentRunId: string | undefined;
+    private nextCallNumber = 1;
+    private directories = new Set<string>();
+
+    constructor(createRunId: () => string = randomUUID) {
+        this.createRunId = createRunId;
+    }
+
+    reserve(cwd: string): ActionJournalFile {
+        const runId = (this.currentRunId ??= this.createRunId());
+        const actionJournalFile = createActionJournalFile(cwd, this.nextCallNumber, runId);
+        this.nextCallNumber += 1;
+        this.directories.add(dirname(actionJournalFile.absolutePath));
+        return actionJournalFile;
+    }
+
+    async clear(): Promise<void> {
+        const directories = [...this.directories];
+        this.directories.clear();
+        this.currentRunId = undefined;
+        this.nextCallNumber = 1;
+        await Promise.all(
+            directories.map(async (directory) => {
+                try {
+                    await rm(directory, { recursive: true, force: true });
+                } catch {
+                }
+            }),
+        );
+    }
 }

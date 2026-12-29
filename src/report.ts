@@ -1,4 +1,3 @@
-import { formatActionJournal } from "./action-journal.ts";
 import type { DelegationOutcome } from "./orchestrator.ts";
 
 function statusNoteFor(outcome: DelegationOutcome): string | undefined {
@@ -21,7 +20,7 @@ export function toToolDetails(outcome: DelegationOutcome) {
         status: outcome.status,
         workerReviewerRounds: outcome.workerReviewerRounds,
         confirmationPasses: outcome.confirmationPasses,
-        actions: outcome.actions,
+        actionRecordPath: outcome.actionRecordPath,
         workerOutput: outcome.workerOutput,
         reviewerSummary: outcome.reviewerSummary,
         changeRequest: outcome.changeRequest,
@@ -40,7 +39,7 @@ export function formatOutcomeForLead(outcome: DelegationOutcome): string {
             `Worker-Reviewer rounds: ${outcome.workerReviewerRounds}`,
             `Confirmation passes: ${outcome.confirmationPasses}`,
         ].join("\n"),
-        `## Worker Actions\n\n${formatActionJournal(outcome.actions)}`,
+        `## Worker Actions\n\nAction record: ${outcome.actionRecordPath}`,
     ];
 
     if (

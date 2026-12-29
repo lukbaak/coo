@@ -26,9 +26,13 @@ Result conversion preserves `outcome.isError` even when Pi sets it without `outc
 
 ## Action journal
 
-The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Reviewer reconstructs the actual changes from the affected state.
+The action journal stores only pointers (write/edit paths and bash commands) rather than diffs or outputs so the Reviewer reconstructs the actual changes from the affected state. Bash commands are listed newest first so the Reviewer and Lead can stop reading once older commands are no longer needed.
 
-Deduplication hashes bash command text to fixed-size SHA-256 keys including the command length so potentially huge commands are not copied into full-length Set keys, accepting negligible collision risk.
+Each `coo_delegate` call writes its action journal to a numbered file in a per-turn directory under `.agents/tmp/coo/worker-actions/` and passes that path to the Reviewer prompt, the Lead-facing result, and tool details instead of embedding the journal, so both roles can inspect the observable state first and consult the record only to confirm scope or investigate a concrete issue without carrying the journal in prompt or report context. Keeping the files in a dedicated directory separates extension-managed records from the Lead's writable scratch directory, and rotating a unique run identifier per Lead turn prevents numbered filenames from colliding across concurrent Pi sessions or aliasing earlier turns' paths in Lead history.
+
+The files stay available across sequential `coo_delegate` calls within one Lead turn and are removed when the Lead run settles or during session lifecycle cleanup, because the Lead may still consult earlier records in the turn while old files should not leak across turns; failed or aborted calls keep their records tracked until that same cleanup rather than deleting them early.
+
+Repeated write or edit paths are collapsed to one entry so the file list stays focused on where changes happened. Repeated bash commands are kept instead of collapsed because the journal is stored in a temporary file rather than embedded in prompts or reports, so preserving the full execution history does not enlarge them.
 
 ## Live activity
 
@@ -56,7 +60,7 @@ The Lead judges from the relevant state it can access (including state outside t
 
 The Lead resolves meaningful choices with the user before delegating while the Worker makes reasonable task-scoped choices on its own, because neither Worker nor Reviewer can ask the user. Irreversible state changes are an exception: `worker.txt` skips irreversible changes that the brief does not clearly require and `reviewer.txt` avoids requesting them, because the Lead can follow up if an irreversible change was intended whereas an unintended one cannot be undone. Because `formatOutcomeForLead` omits `Worker Output` on `reviewed_clean` to keep Lead context compact and a clean-slate confirmation Reviewer sees only the final round's `<worker_output>`, `worker.txt` and `reviewer.txt` explicitly route notable choices, alternatives, skipped actions, and anything left unverified through the Worker's latest response and the Reviewer's clean report to the Lead.
 
-Reviewer assessment relies on the relevant state the task affects, including state outside the workspace when applicable, rather than the Worker's output and action pointers because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects.
+Reviewer assessment relies on the relevant state the task affects, including state outside the workspace when applicable, rather than the Worker's output and action record because anchoring on the implementation's framing hides cross-module, concurrency, and failure-mode defects. `reviewer.txt` and `lead.txt` both direct inspection of the observable state before reading the action record whenever possible and limit later consultation to confirming scope or investigating a concrete issue, because reading recorded pointers first anchors inspection on what the Worker chose to touch and can hide unlisted side effects.
 
 Role prompts focus on identity, boundaries, context, and communication contracts rather than task methods, checklists, or next actions because capable models choose how to act from those constraints and prescribed steps can duplicate or conflict with the task. Runtime messages pair each tagged payload with one concise task-purpose sentence because the tag or label alone leaves the expected action implicit, while keeping the sentence non-restrictive so the agent retains freedom in how to act.
 

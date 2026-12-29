@@ -1,6 +1,7 @@
 import {
-    dedupeActions,
-    formatActionJournal,
+    dedupeFilePathsInActions,
+    writeActionJournalFile,
+    type ActionJournalFile,
     type WorkerAction,
 } from "./action-journal.ts";
 import type {
@@ -33,6 +34,7 @@ export interface DelegationOutcome {
     workerReviewerRounds: number;
     confirmationPasses: number;
     actions: WorkerAction[];
+    actionRecordPath: string;
     workerOutput: string;
     reviewerSummary: string;
     changeRequest?: string;
@@ -42,6 +44,7 @@ export interface DelegationOutcome {
 
 export interface StartTaskParameters {
     task: string;
+    actionJournalFile: ActionJournalFile;
 }
 
 export type ReviewerFactory = (options?: SubagentCallbacks) => Promise<ReviewerAgent>;
@@ -50,6 +53,7 @@ export interface InnerLoopOptions {
     maxRounds?: number;
     reviewerFactory?: ReviewerFactory;
     onActivity?: (message: string) => void;
+    actionJournalFile: ActionJournalFile;
 }
 
 function taskAbortedError(stageDescription: string): Error {
@@ -90,7 +94,7 @@ export function formatFollowupWorkerPrompt(followupInstructions: string): string
 
 function formatReviewerPrompt(
     passKind: "initial" | "followup",
-    actions: WorkerAction[],
+    actionRecordPath: string,
     workerTask: string,
     workerOutput: string,
 ): string {
@@ -111,18 +115,7 @@ function formatReviewerPrompt(
             "</worker_output>",
         ].join("\n"),
     );
-    const actionsLabel =
-        passKind === "followup"
-            ? "Recorded Worker actions in this round:"
-            : "Recorded Worker actions:";
-    sections.push(
-        [
-            actionsLabel,
-            "<worker_actions>",
-            formatActionJournal(dedupeActions(actions)),
-            "</worker_actions>",
-        ].join("\n"),
-    );
+    sections.push(`Action record: ${actionRecordPath}`);
     return sections.join("\n\n");
 }
 
@@ -159,6 +152,7 @@ function makeDelegationOutcome(
     workerReviewerRounds: number,
     confirmationPasses: number,
     actions: WorkerAction[],
+    actionRecordPath: string,
     workerOutput: string,
     reviewerSummary: string,
     changeRequest: string | undefined,
@@ -169,7 +163,8 @@ function makeDelegationOutcome(
         status,
         workerReviewerRounds,
         confirmationPasses,
-        actions: dedupeActions(actions),
+        actions: dedupeFilePathsInActions(actions),
+        actionRecordPath,
         workerOutput,
         reviewerSummary,
         changeRequest,
@@ -181,14 +176,16 @@ function makeDelegationOutcome(
 export async function runInnerWorkerReviewerLoop(
     taskSession: ActiveTaskSession,
     initialWorkerPrompt: string,
-    onStatus?: (message: string) => void,
-    signal?: AbortSignal,
-    options: InnerLoopOptions = {},
+    onStatus: ((message: string) => void) | undefined,
+    signal: AbortSignal | undefined,
+    options: InnerLoopOptions,
 ): Promise<DelegationOutcome> {
     const maxRounds = Math.max(1, options.maxRounds ?? DEFAULT_MAX_ROUNDS);
     const makeReviewer = options.reviewerFactory ?? taskSession.createReviewer;
+    const actionRecordPath = options.actionJournalFile.relativePath;
     taskSession.journal.length = 0;
     taskSession.warnings.length = 0;
+    await writeActionJournalFile(options.actionJournalFile, taskSession.journal);
     let pendingChangeRequest: string | undefined;
     const finishDelegation = (
         status: DelegationStatus,
@@ -203,6 +200,7 @@ export async function runInnerWorkerReviewerLoop(
             workerReviewerRounds,
             confirmationPasses,
             taskSession.journal,
+            actionRecordPath,
             workerOutput,
             reviewerSummary,
             pendingChangeRequest,
@@ -278,6 +276,7 @@ export async function runInnerWorkerReviewerLoop(
 
             const roundActions = workerResult.actions;
             taskSession.journal.push(...roundActions);
+            await writeActionJournalFile(options.actionJournalFile, taskSession.journal);
             if (workerResult.error) {
                 return finishDelegation(
                     "worker_error",
@@ -305,7 +304,7 @@ export async function runInnerWorkerReviewerLoop(
                 const activeReviewer = await getReviewer();
                 const reviewerPrompt = formatReviewerPrompt(
                     currentReviewerHasReviewContext ? "followup" : "initial",
-                    currentReviewerHasReviewContext ? roundActions : taskSession.journal,
+                    actionRecordPath,
                     taskSession.currentTask,
                     workerOutput,
                 );
@@ -352,7 +351,7 @@ export async function runInnerWorkerReviewerLoop(
                     const freshReport = await freshReviewer.review(
                         formatReviewerPrompt(
                             "initial",
-                            taskSession.journal,
+                            actionRecordPath,
                             taskSession.currentTask,
                             workerOutput,
                         ),
@@ -448,7 +447,7 @@ export async function startNewTaskSession(
             formatInitialWorkerPrompt(currentTask),
             onStatus,
             signal,
-            { onActivity },
+            { onActivity, actionJournalFile: parameters.actionJournalFile },
         );
         return { taskSession, outcome };
     } catch (error) {
@@ -459,15 +458,16 @@ export async function startNewTaskSession(
 
 export interface FollowupTaskOptions {
     reviewerFactory?: ReviewerFactory;
+    actionJournalFile: ActionJournalFile;
 }
 
 export async function followupTaskSession(
     taskSession: ActiveTaskSession,
     followupInstructions: string,
-    signal?: AbortSignal,
-    onStatus?: (message: string) => void,
-    onActivity?: (message: string) => void,
-    options: FollowupTaskOptions = {},
+    signal: AbortSignal | undefined,
+    onStatus: ((message: string) => void) | undefined,
+    onActivity: ((message: string) => void) | undefined,
+    options: FollowupTaskOptions,
 ): Promise<DelegationOutcome> {
     taskSession.followupCount += 1;
     taskSession.currentTask = followupInstructions;
@@ -476,6 +476,10 @@ export async function followupTaskSession(
         formatFollowupWorkerPrompt(followupInstructions),
         onStatus,
         signal,
-        { onActivity, reviewerFactory: options.reviewerFactory },
+        {
+            onActivity,
+            reviewerFactory: options.reviewerFactory,
+            actionJournalFile: options.actionJournalFile,
+        },
     );
 }
