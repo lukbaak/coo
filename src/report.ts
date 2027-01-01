@@ -51,7 +51,7 @@ export function formatOutcomeForLead(outcome: DelegationOutcome): string {
         sections.push(`## Worker Output\n\n${outcome.workerOutput}`);
     }
     if (outcome.status === "reviewed_clean" && outcome.reviewerSummary.trim()) {
-        sections.push(`## Reviewer Summary\n\n${outcome.reviewerSummary}`);
+        sections.push(`## Reviewer Report\n\n${outcome.reviewerSummary}`);
     }
     if (outcome.warnings.length > 0) {
         sections.push(`## Warnings\n\n${outcome.warnings.map((warning) => `- ${warning}`).join("\n")}`);

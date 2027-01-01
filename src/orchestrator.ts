@@ -99,8 +99,8 @@ function formatReviewerPrompt(
     const header = passKind === "followup" ? "# Follow-Up Review" : "# Review Pass";
     const purpose =
         passKind === "followup"
-            ? "Re-evaluate the Worker's result against <worker_task>."
-            : "Review the Worker's result against <worker_task>.";
+            ? "Re-evaluate the resulting state against <worker_task> and any project instructions."
+            : "Review the resulting state against <worker_task> and any project instructions.";
 
     const sections = [header, purpose];
     if (passKind !== "followup") {
