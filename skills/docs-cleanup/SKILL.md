@@ -6,17 +6,17 @@ disable-model-invocation: true
 
 # Docs cleanup
 
-Review repository documentation, comments, and docstrings for content that no longer earns its place. If arguments follow the command, apply them as scope or constraints for this run; otherwise review the whole repository.
+Review repository documentation, comments, and docstrings for accuracy and clarity, and remove content that no longer earns its place. Apply any accompanying user instructions as scope or constraints; otherwise review the whole repository.
 
-Boundaries and output:
+## Boundaries
 
 - Never change executable behavior.
 - Verify documentation claims against the current repository and follow its existing conventions.
-- Preserve content readers or maintainers still need, such as required API or legal notices and notes explaining non-obvious decisions or constraints.
+- Preserve content readers or maintainers still need, such as public API docs, legal notices, and notes explaining non-obvious decisions or constraints.
 - Apply focused edits by default and summarize what changed; if the request is review-only, report findings without modifying files.
 
-Cleanup and writing preferences:
+## Preferences
 
-- Cut inaccurate, outdated, or low-value content, including comments and docstrings that only restate the code.
-- Consolidate overlapping explanations into one authoritative place rather than keeping parallel copies.
-- Prefer plain, concise prose, and use enumerations only when the list is exhaustive or each item prevents a distinct mistake (mark examples as illustrative rather than exhaustive).
+- Fix or remove inaccurate and outdated content, and cut low-value content (such as comments and docstrings that only restate the code).
+- Keep each document focused on its audience (for example, keep internal implementation details out of user-facing docs), and consolidate overlapping explanations into one authoritative place.
+- Prefer plain, concise prose. Use an enumeration only when the list is exhaustive or each item prevents a distinct mistake; otherwise state the general rule directly, and mark examples as illustrative.
